@@ -1,8 +1,8 @@
 import {decimal} from './finance.js';
 import {quoteSession} from './market-calendar.js';
 const stamp=()=>new Date().toISOString();
-const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq']);
-const markets=new Set(['CN','HK','US','FX']);
+const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken']);
+const markets=new Set(['CN','HK','US','FX','CRYPTO']);
 const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h.startsWith('[')||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^169\.254\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='0.0.0.0';
 export function validateSourceConfig(x){
  const id=String(x.id||'').trim(),name=String(x.name||'').trim(),market=String(x.market||''),adapter=String(x.adapter||''),url_template=String(x.url_template||'').trim(),priority=Number(x.priority);
@@ -14,6 +14,7 @@ export function validateSourceConfig(x){
  if(u.protocol!=='https:'||u.username||u.password||blockedHost(u.hostname))throw Error('仅允许公网 HTTPS 接口，不允许本机、内网或带账号密码的地址');
  if(!Number.isInteger(priority)||priority<1||priority>999)throw Error('优先级必须为 1 到 999');
  if(adapter==='alpaca'&&u.hostname!=='data.alpaca.markets')throw Error('Alpaca 数据源只能使用官方 data.alpaca.markets 域名，避免 API 密钥泄露');
+ if(['coinbase','kraken'].includes(adapter)&&market!=='CRYPTO')throw Error('数字货币适配器仅支持数字货币');
  if(adapter==='stooq'&&market!=='US')throw Error('Stooq 适配器仅支持美股');
  if(adapter==='sina'&&!['CN','US'].includes(market))throw Error('新浪适配器仅支持 A 股和美股');
  if(adapter==='frankfurter'&&market!=='FX')throw Error('Frankfurter 适配器仅支持汇率');
@@ -44,6 +45,8 @@ export function symbols(a){
  }else if(a.market==='US'){
   if(!/^[A-Z0-9.=^-]{1,20}$/.test(s))throw Error('美股/数字货币/商品代码格式错误');
   sina='gb_'+s.toLowerCase();secid='105.'+s;
+ }else if(a.market==='CRYPTO'){
+  if(!/^[A-Z0-9]{2,12}$/.test(s))throw Error('数字货币代码错误');
  }else if(a.market==='FX'){
   if(!/^[A-Z]{3}$/.test(s))throw Error('汇率币种代码错误');
  }
@@ -83,6 +86,18 @@ export function parseSinaUS(a,f,name){
 }
 async function parse(config,a,env){
  const url=endpoint(config,a),adapter=config.adapter;
+ if(adapter==='coinbase'){
+ const j=await (await get(url)).json();
+ return make(a,j.price,j.time,config.name,'continuous');
+ }
+ if(adapter==='kraken'){
+ const j=await (await get(url)).json();
+ if(j.error?.length)throw Error(j.error.join('; '));
+ const trades=Object.entries(j.result||{}).find(([k,v])=>k!=='last'&&Array.isArray(v))?.[1];
+ const last=trades?.at(-1);
+ if(!last)throw Error('Kraken 无成交数据');
+ return make(a,last[0],Number(last[2])*1000,config.name,'continuous');
+ }
  if(adapter==='tencent'){
   const raw=await (await get(url)).text(),m=raw.match(/="([^"]+)"/);if(!m)throw Error('腾讯接口未返回行情');
   const f=m[1].split('~'),t=f[30];if(a.market==='US'&&f[35]&&f[35]!=='USD')throw Error('腾讯美股币种不匹配');if(!/^\d{14}$/.test(t))throw Error('腾讯接口缺少实际行情时间');
