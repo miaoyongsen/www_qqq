@@ -243,7 +243,7 @@ onUnmounted(()=>clearInterval(timer));
             </section>
           </template>
           <section v-else class="panel">
-            <div class="panel-heading"><h2>资产明细</h2><span class="muted">报价时间以数据源返回为准</span></div>
+            <div class="panel-heading"><h2>资产明细</h2><span class="muted">报价时段按报价时间识别；市场状态按各交易所当地时钟推断</span></div>
             <div class="table-wrap"><table><thead><tr><th>账户</th><th>资产</th><th>市场</th><th>数量</th><th>价格</th><th>币种</th><th>人民币市值</th><th>持仓盈亏</th><th>报价时间</th><th>报价状态</th></tr></thead>
               <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td><td><span v-if="x.quote_stale||x.fx_stale" class="bad">{{x.fx_stale?'汇率过期':'行情过期'}}</span><span v-else>{{sessionLabel(x.quote_status)}}</span><small v-if="x.market_clock">{{marketStateLabel(x.market_clock.state)}} · {{x.market_clock.local_time}}</small></td></tr></tbody>
             </table></div>
@@ -387,7 +387,7 @@ onUnmounted(()=>clearInterval(timer));
       </template>
 
       <template v-else-if="page==='行情中心'">
-        <section class="panel"><div class="panel-heading"><h2>当前市场状态</h2><span class="muted">服务器时间：{{marketClocks[0]?.market==='FX'?marketClocks[0]?.local_time:'按各交易所当地时区'}}</span></div>
+        <section class="panel"><div class="panel-heading"><h2>当前市场状态</h2><span class="muted">市场时间按各交易所当地时区展示</span></div>
           <div class="market-clock-grid"><article v-for="x in marketClocks" :key="x.market" class="market-clock-card"><b>{{({CN:'A股',HK:'港股',US:'美股',FX:'汇率'})[x.market]}}</b><strong :class="x.state==='regular'?'good':x.state==='weekend'?'muted':'market-state'">{{marketStateLabel(x.state)}}</strong><span>{{x.timezone}} · {{x.local_time}}</span><small>{{x.calendar_note}}</small></article></div>
           <p class="footnote">交易时段按交易所常规时段推断，不代表该日一定开市；当前未接入官方节假日、临时休市、个股停牌和特殊交易安排。</p>
         </section>
