@@ -38,3 +38,10 @@ WHEN NEW.cash_asset_id IS NOT NULL AND (
 BEGIN
   SELECT RAISE(ABORT, '持仓或现金账户已变化，请刷新后重试');
 END;
+CREATE TRIGGER IF NOT EXISTS cash_transfers_guard
+BEFORE INSERT ON cash_transfers
+WHEN NOT EXISTS(SELECT 1 FROM assets WHERE id=NEW.from_asset_id AND version=NEW.from_version_after)
+ OR NOT EXISTS(SELECT 1 FROM assets WHERE id=NEW.to_asset_id AND version=NEW.to_version_after)
+BEGIN
+  SELECT RAISE(ABORT, '现金账户已变化，请刷新后重试');
+END;
