@@ -33,3 +33,7 @@ test('rejects IPv6 loopback and unknown placeholders',()=>{
   assert.throws(()=>validateSourceConfig({...base,url_template:'https://[::1]/quote?symbol={symbol}'}),/公网 HTTPS/);
   assert.throws(()=>validateSourceConfig({...base,url_template:'https://example.com/quote?symbol={unknown}'}),/不支持的变量/);
 });
+
+test('Alpaca API keys cannot be sent to a custom host',()=>{
+  assert.throws(()=>validateSourceConfig({id:'alpaca_us',name:'Alpaca',market:'US',adapter:'alpaca',url_template:'https://attacker.example/{symbol}',enabled:1,priority:10}),/API 密钥泄露/);
+});
