@@ -146,7 +146,7 @@ if(p==='/api/returns'&&m==='GET'){
  return json({available:true,period,start_day:start.day,end_day:today,beginning_value:start.total,ending_value:current.total,external_flows:money(flows.reduce((a,x)=>a.plus(decimal(x.amount)),decimal('0'))),modified_dietz_pct:dietz,xirr_pct:moneyWeighted,flow_count:flows.length,method:'Modified Dietz + XIRR',note:'基于已保存快照和登记的外部资金流水；未登记的外部入金/出金会影响结果。'});
 }
 if(p==='/api/returns-calendar'&&m==='GET'){
- const month=String(u.searchParams.get('month')||day().slice(0,7));if(!/^\\d{4}-\\d{2}$/.test(month))throw Error('月份格式无效');
+ const month=String(u.searchParams.get('month')||day().slice(0,7));if(!/^\d{4}-\d{2}$/.test(month))throw Error('月份格式无效');
  const start=month+'-01',end=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10);
  const [snaps,divs,trades,flows]=await Promise.all([
   rows(env.DB,'SELECT day,total FROM snapshots WHERE day>=? AND day<=? ORDER BY day',start,end),
