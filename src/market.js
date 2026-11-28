@@ -1,7 +1,7 @@
 import {decimal} from './finance.js';
 import {quoteSession} from './market-calendar.js';
 const stamp=()=>new Date().toISOString();
-const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken','coinpaprika','coingecko','binance_public']);
+const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken','coinpaprika','coingecko','binance_public','okx_public']);
 const markets=new Set(['CN','HK','US','FX','CRYPTO']);
 const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h.startsWith('[')||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^169\.254\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='0.0.0.0';
 export function validateSourceConfig(x){
@@ -94,6 +94,12 @@ async function parse(config,a,env){
   const q=j[id];if(!q?.last_updated_at)throw Error('CoinGecko 缺少报价时间');return make(a,q.usd,q.last_updated_at*1000,config.name,'continuous');
  }
  const url=endpoint(config,a);
+ if(adapter==='okx_public'){
+ const j=await (await get(url)).json(),q=j.data?.[0];
+ if(j.code!=='0'||q?.instType!=='SPOT'||q.instId!==symbols(a).symbol+'-USDT')throw Error('OKX 现货交易对或响应无效');
+ const ts=Number(q.ts);if(!Number.isFinite(ts)||ts<=0||Date.now()-ts>3600000)throw Error('OKX 报价时间无效或超过1小时');
+ return make(a,q.last,ts,config.name,'usdt_usd_estimate');
+ }
  if(adapter==='binance_public'){
  const j=await (await get(url)).json();
  if(j.symbol!==symbols(a).symbol+'USDT'||!Number.isFinite(j.closeTime)||j.closeTime<=0)throw Error('Binance 交易对或统计时间无效');
