@@ -8,7 +8,7 @@ class MigrationTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.db.execute("PRAGMA foreign_keys=ON")
-        for name in ("0001.sql", "0002_ledger.sql", "0003_cash_accounts.sql", "0004_market_sources.sql", "0005_asset_sectors.sql", "0006_dividend_events.sql"):
+        for name in ("0001.sql", "0002_ledger.sql", "0003_cash_accounts.sql", "0004_market_sources.sql", "0005_asset_sectors.sql", "0006_dividend_events.sql", "0007_market_holidays.sql"):
             self.db.executescript((ROOT / "migrations" / name).read_text(encoding="utf-8"))
         self.db.execute(
             "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,version) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -33,6 +33,9 @@ class MigrationTests(unittest.TestCase):
         self.assertIn("sina_cn", sources)
         self.assertIn("tencent_cn", sources)
         self.assertIn("frankfurter_fx", sources)
+        holidays = {r[0] for r in self.db.execute("SELECT market FROM market_holidays")}
+        self.assertTrue({"CN", "HK", "US"}.issubset(holidays))
+        self.assertEqual(self.db.execute("SELECT close_minute FROM market_holidays WHERE market='US' AND day='2026-11-27'").fetchone()[0], 780)
 
     def test_trade_guard_accepts_matching_versions(self):
         self.db.execute("UPDATE assets SET quantity='12',cost='11',version=1 WHERE id='stock' AND version=0")
