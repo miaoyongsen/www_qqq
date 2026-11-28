@@ -1,13 +1,111 @@
 import {decimal} from './finance.js';
 const stamp=()=>new Date().toISOString();
-async function get(url){const r=await fetch(url,{signal:AbortSignal.timeout(8000),headers:{'User-Agent':'Mozilla/5.0'}});if(!r.ok)throw Error('HTTP '+r.status);return r}
-function make(a,price,time,source){const p=String(price);if(!decimal(p).gt(0))throw Error('无效价格');const t=new Date(time);if(!Number.isFinite(+t)||+t>Date.now()+60000)throw Error('无效行情时间');return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality:'unverified'}}
-function code(a){if(a.market==='CN'&&/^(SH|SZ|BJ)\d{6}$/.test(a.symbol))return a.symbol.toLowerCase();if(a.market==='HK'&&/^\d{5}$/.test(a.symbol))return 'hk'+a.symbol;throw Error('不支持的代码')}
-export async function tencent(a){const c=code(a);const raw=await (await get('https://qt.gtimg.cn/q='+c)).text();const m=raw.match(/="([^"]+)"/);if(!m)throw Error('无行情');const f=m[1].split('~');const t=f[30];if(!/^\d{14}$/.test(t))throw Error('缺少实际行情时间');return make(a,f[3],t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8)+'T'+t.slice(8,10)+':'+t.slice(10,12)+':'+t.slice(12,14)+'+08:00','Tencent')}
-export async function eastmoney(a){const c=code(a);const sec=(c.startsWith('sh')?'1':c.startsWith('hk')?'116':'0')+'.'+c.replace(/^[a-z]+/,'');const j=await (await get('https://push2.eastmoney.com/api/qt/stock/get?secid='+sec+'&fields=f43,f59,f86')).json();const d=j.data;if(!d||!Number.isInteger(d.f59)||!d.f86)throw Error('缺少报价精度或时间');return make(a,decimal(String(d.f43)).div(decimal('10').pow(d.f59)).toFixed(),d.f86*1000,'Eastmoney')}
-export async function yahoo(a){let s=a.symbol;if(a.market==='CN')s=s.slice(2)+(s.startsWith('SH')?'.SS':'.SZ');if(a.market==='HK')s=s.replace(/^0/,'')+'.HK';const j=await (await get('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(s)+'?interval=1m&range=1d')).json();const m=j.chart?.result?.[0]?.meta;if(!m||m.currency!==a.currency)throw Error('币种不匹配或无行情');return make(a,m.regularMarketPrice,m.regularMarketTime*1000,'Yahoo')}
-export async function alpaca(a,env){if(!env.ALPACA_KEY||!env.ALPACA_SECRET)throw Error('未配置 Alpaca');const r=await fetch('https://data.alpaca.markets/v2/stocks/'+encodeURIComponent(a.symbol)+'/trades/latest?feed=iex',{signal:AbortSignal.timeout(8000),headers:{'APCA-API-KEY-ID':env.ALPACA_KEY,'APCA-API-SECRET-KEY':env.ALPACA_SECRET}});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();return {...make(a,j.trade.p,j.trade.t,'Alpaca IEX'),quality:'partial_market'}}
-export async function frankfurter(a){const j=await (await get('https://api.frankfurter.dev/v1/latest?base='+encodeURIComponent(a.symbol)+'&symbols=CNY')).json();return {...make(a,j.rates.CNY,j.date+'T00:00:00Z','Frankfurter'),quality:'daily_reference'}}
-export function providers(a){return a.market==='CN'||a.market==='HK'?[tencent,eastmoney,yahoo]:a.market==='US'?[alpaca,yahoo]:a.market==='FX'?[frankfurter]:[]}
-export async function probe(a,env){return Promise.all(providers(a).map(async fn=>{const start=Date.now();try{const quote=await fn(a,env);return {ok:true,provider:fn.name,ms:Date.now()-start,quote}}catch(e){return {ok:false,provider:fn.name,ms:Date.now()-start,error:String(e.message)}}}))}
-export async function refresh(a,env){const results=await probe(a,env);for(const r of results)await env.DB.prepare('INSERT INTO market_logs(market,symbol,source,ok,detail,created_at) VALUES(?,?,?,?,?,?)').bind(a.market,a.symbol,r.provider,+r.ok,r.ok?'报价 '+r.quote.quoted_at:r.error,stamp()).run();const valid=results.filter(r=>r.ok).map(r=>r.quote).sort((a,b)=>b.quoted_at.localeCompare(a.quoted_at));if(!valid.length)return false;const q=valid[0];await env.DB.prepare('INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol) DO UPDATE SET currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,source=excluded.source,quality=excluded.quality WHERE excluded.quoted_at>=quotes.quoted_at').bind(q.market,q.symbol,q.currency,q.price,q.quoted_at,q.fetched_at,q.source,q.quality).run();return true}
+const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina']);
+const markets=new Set(['CN','HK','US','FX']);
+const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^169\.254\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='0.0.0.0'||h==='::1';
+export function validateSourceConfig(x){
+ const id=String(x.id||'').trim(),name=String(x.name||'').trim(),market=String(x.market||''),adapter=String(x.adapter||''),url_template=String(x.url_template||'').trim(),priority=Number(x.priority);
+ if(!/^[a-z0-9_-]{2,60}$/.test(id)||!name||name.length>60||!markets.has(market)||!adapters.has(adapter))throw Error('数据源名称、市场或适配类型无效');
+ if(!url_template||url_template.length>600||/[\r\n]/.test(url_template))throw Error('接口地址无效');
+ const sample=url_template.replaceAll('{symbol}','SH600900').replaceAll('{sina_symbol}','sh600900').replaceAll('{yahoo_symbol}','600900.SS').replaceAll('{secid}','1.600900').replaceAll('{market}','CN').replaceAll('{currency}','CNY');
+ let u;try{u=new URL(sample)}catch{throw Error('接口地址格式不正确')}
+ if(u.protocol!=='https:'||u.username||u.password||blockedHost(u.hostname))throw Error('仅允许公网 HTTPS 接口，不允许本机、内网或带账号密码的地址');
+ if(!Number.isInteger(priority)||priority<1||priority>999)throw Error('优先级必须为 1 到 999');
+ if(adapter==='sina'&&market!=='CN')throw Error('新浪适配器目前只支持 A 股');
+ if(adapter==='frankfurter'&&market!=='FX')throw Error('Frankfurter 适配器仅支持汇率');
+ if(adapter==='alpaca'&&market!=='US')throw Error('Alpaca 适配器仅支持美股');
+ return {id,name,market,adapter,url_template,enabled:x.enabled===false||x.enabled===0?0:1,priority};
+}
+async function get(url,headers={}){
+ const r=await fetch(url,{signal:AbortSignal.timeout(9000),headers:{'User-Agent':'Mozilla/5.0',...headers}});
+ if(!r.ok)throw Error('HTTP '+r.status);
+ return r;
+}
+function make(a,price,time,source,quality='unverified'){
+ const p=String(price);if(!decimal(p).gt(0))throw Error('无效价格');
+ const t=new Date(time);if(!Number.isFinite(+t)||+t>Date.now()+60000)throw Error('无效行情时间');
+ return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality};
+}
+function symbols(a){
+ const s=String(a.symbol||'').toUpperCase();
+ let tencent=s,sina=s,yahoo=s,secid='';
+ if(a.market==='CN'){
+  if(!/^(SH|SZ|BJ)\d{6}$/.test(s))throw Error('A股代码格式错误');
+  tencent=s.toLowerCase();sina=s.toLowerCase();yahoo=s.slice(2)+(s.startsWith('SH')?'.SS':s.startsWith('SZ')?'.SZ':'.BJ');
+  secid=(s.startsWith('SH')?'1':s.startsWith('BJ')?'0':'0')+'.'+s.slice(2);
+ }else if(a.market==='HK'){
+  if(!/^\d{5}$/.test(s))throw Error('港股代码格式错误');
+  tencent='hk'+s;sina='rt_hk'+s;yahoo=s.replace(/^0/,'')+'.HK';secid='116.'+s;
+ }else if(a.market==='US'){
+  if(!/^[A-Z0-9.-]{1,15}$/.test(s))throw Error('美股代码格式错误');
+ }else if(a.market==='FX'){
+  if(!/^[A-Z]{3}$/.test(s))throw Error('汇率币种代码错误');
+ }
+ return {symbol:tencent,sina_symbol:sina,yahoo_symbol:yahoo,secid,market:a.market,currency:a.currency};
+}
+function endpoint(config,a){
+ const vars=symbols(a);let out=config.url_template;
+ for(const [k,v] of Object.entries(vars))out=out.replaceAll('{'+k+'}',encodeURIComponent(v));
+ if(/\{[a-z_]+\}/i.test(out))throw Error('接口地址包含未识别变量');
+ const u=new URL(out);
+ if(u.protocol!=='https:'||blockedHost(u.hostname))throw Error('接口地址不安全');
+ return u.toString();
+}
+async function parse(config,a,env){
+ const url=endpoint(config,a),adapter=config.adapter;
+ if(adapter==='tencent'){
+  const raw=await (await get(url)).text(),m=raw.match(/="([^"]+)"/);if(!m)throw Error('腾讯接口未返回行情');
+  const f=m[1].split('~'),t=f[30];if(!/^\d{14}$/.test(t))throw Error('腾讯接口缺少实际行情时间');
+  return make(a,f[3],t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8)+'T'+t.slice(8,10)+':'+t.slice(10,12)+':'+t.slice(12,14)+'+08:00',config.name);
+ }
+ if(adapter==='eastmoney'){
+  const j=await (await get(url)).json(),d=j.data;if(!d||!Number.isInteger(d.f59)||!d.f86)throw Error('东方财富接口缺少报价精度或时间');
+  return make(a,decimal(String(d.f43)).div(decimal('10').pow(d.f59)).toFixed(),d.f86*1000,config.name);
+ }
+ if(adapter==='yahoo'){
+  const j=await (await get(url)).json(),m=j.chart?.result?.[0]?.meta;if(!m||m.currency!==a.currency)throw Error('Yahoo 币种不匹配或无行情');
+  return make(a,m.regularMarketPrice,m.regularMarketTime*1000,config.name);
+ }
+ if(adapter==='alpaca'){
+  if(!env.ALPACA_KEY||!env.ALPACA_SECRET)throw Error('未配置 Alpaca API Key/Secret');
+  const r=await fetch(url,{signal:AbortSignal.timeout(9000),headers:{'APCA-API-KEY-ID':env.ALPACA_KEY,'APCA-API-SECRET-KEY':env.ALPACA_SECRET}});
+  if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(!j.trade?.p||!j.trade?.t)throw Error('Alpaca 未返回最新成交');
+  return make(a,j.trade.p,j.trade.t,config.name,'partial_market');
+ }
+ if(adapter==='frankfurter'){
+  const j=await (await get(url)).json();if(!j.rates?.CNY)throw Error('汇率接口未返回 CNY 汇率');
+  return make(a,j.rates.CNY,j.date+'T00:00:00Z',config.name,'daily_reference');
+ }
+ if(adapter==='sina'){
+  const raw=await (await get(url,{Referer:'https://finance.sina.com.cn/'})).text(),m=raw.match(/="([^"]+)"/);if(!m)throw Error('新浪接口未返回行情');
+  const f=m[1].split(',');if(f.length<32||!f[3]||!f[30]||!f[31])throw Error('新浪行情字段不完整');
+  return make(a,f[3],f[30]+'T'+f[31]+'+08:00',config.name);
+ }
+ throw Error('未知行情适配器');
+}
+export async function sourceConfigs(db,market){
+ const sql="SELECT c.*, (SELECT ok FROM market_logs l WHERE l.market=c.market AND l.source=c.id ORDER BY l.id DESC LIMIT 1) last_ok, (SELECT detail FROM market_logs l WHERE l.market=c.market AND l.source=c.id ORDER BY l.id DESC LIMIT 1) last_detail, (SELECT created_at FROM market_logs l WHERE l.market=c.market AND l.source=c.id ORDER BY l.id DESC LIMIT 1) last_test_at FROM market_source_configs c"+(market?" WHERE c.market=?":"")+" ORDER BY c.market,c.priority,c.name";
+ return market?await (await db.prepare(sql).bind(market).all()).results:await (await db.prepare(sql).all()).results;
+}
+export async function testSource(config,a,env){
+ const start=Date.now();try{const quote=await parse(config,a,env);return {ok:true,provider:config.id,name:config.name,ms:Date.now()-start,quote}}
+ catch(e){return {ok:false,provider:config.id,name:config.name,ms:Date.now()-start,error:String(e.message)}}
+}
+export async function probe(a,env,onlyId){
+ const configs=await sourceConfigs(env.DB,a.market);
+ const chosen=configs.filter(x=>x.enabled&&(onlyId===undefined||x.id===onlyId));
+ return Promise.all(chosen.map(async c=>({...(await testSource(c,a,env)),priority:c.priority})));
+}
+export async function refresh(a,env){
+ const configs=(await sourceConfigs(env.DB,a.market)).filter(x=>x.enabled);
+ const results=await Promise.all(configs.map(async c=>({config:c,...await testSource(c,a,env)})));
+ for(const r of results){
+  await env.DB.prepare('INSERT INTO market_logs(market,symbol,source,ok,detail,created_at) VALUES(?,?,?,?,?,?)').bind(a.market,a.symbol,r.config.id,+r.ok,r.ok?'报价 '+r.quote.quoted_at:r.error,stamp()).run();
+  if(r.ok){const q=r.quote;await env.DB.prepare('INSERT INTO source_quotes(market,symbol,source_id,source_name,currency,price,quoted_at,fetched_at,quality) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol,source_id) DO UPDATE SET source_name=excluded.source_name,currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,quality=excluded.quality WHERE excluded.quoted_at>=source_quotes.quoted_at').bind(q.market,q.symbol,r.config.id,r.config.name,q.currency,q.price,q.quoted_at,q.fetched_at,q.quality).run()}
+ }
+ const valid=results.filter(r=>r.ok).sort((a,b)=>a.config.priority-b.config.priority||b.quote.quoted_at.localeCompare(a.quote.quoted_at));
+ if(!valid.length)return false;
+ const q=valid[0].quote;
+ await env.DB.prepare('INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol) DO UPDATE SET currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,source=excluded.source,quality=excluded.quality WHERE excluded.quoted_at>=quotes.quoted_at OR excluded.source<>quotes.source').bind(q.market,q.symbol,q.currency,q.price,q.quoted_at,q.fetched_at,q.source,q.quality).run();
+ return true;
+}
