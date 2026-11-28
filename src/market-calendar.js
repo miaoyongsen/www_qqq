@@ -13,10 +13,10 @@ export function marketClock(market,now=Date.now()){
  if(weekend){state='weekend';label='周末休市'}
  else if(market==='CN'){
   if(n>=570&&n<690){state='regular';label='连续竞价'}
-  else if(n>=780&&n<900){state='regular';label='连续竞价'}
+  else if(n>=780&&n<=900){state='regular';label='连续竞价'}
   else if(n>=690&&n<780){state='lunch_break';label='午间休市'}
  }else if(market==='HK'){
-  if(n>=570&&n<720||n>=780&&n<960){state='regular';label='持续交易'}
+  if(n>=570&&n<720||n>=780&&n<=960){state='regular';label='持续交易'}
   else if(n>=720&&n<780){state='lunch_break';label='午间休市'}
  }else if(market==='US'){
   if(n>=240&&n<570){state='pre_market';label='盘前交易时段'}
