@@ -1,4 +1,5 @@
 import {decimal} from './finance.js';
+import {quoteSession} from './market-calendar.js';
 const stamp=()=>new Date().toISOString();
 const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina']);
 const markets=new Set(['CN','HK','US','FX']);
@@ -23,10 +24,10 @@ async function get(url,headers={}){
  if(!r.ok)throw Error('HTTP '+r.status);
  return r;
 }
-function make(a,price,time,source,quality='unverified'){
+function make(a,price,time,source,quality=null){
  const p=String(price);if(!decimal(p).gt(0))throw Error('无效价格');
  const t=new Date(time);if(!Number.isFinite(+t)||+t>Date.now()+60000)throw Error('无效行情时间');
- return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality};
+ return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality:quality||quoteSession(a.market,t.toISOString())};
 }
 function symbols(a){
  const s=String(a.symbol||'').toUpperCase();
@@ -67,13 +68,15 @@ async function parse(config,a,env){
  }
  if(adapter==='yahoo'){
   const j=await (await get(url)).json(),m=j.chart?.result?.[0]?.meta;if(!m||m.currency!==a.currency)throw Error('Yahoo 币种不匹配或无行情');
-  return make(a,m.regularMarketPrice,m.regularMarketTime*1000,config.name);
+  const candidates=[['regularMarketPrice','regularMarketTime'],['preMarketPrice','preMarketTime'],['postMarketPrice','postMarketTime']].map(([priceKey,timeKey])=>({price:m[priceKey],time:m[timeKey]})).filter(x=>Number(x.price)>0&&Number(x.time)>0).sort((x,y)=>Number(y.time)-Number(x.time));
+  if(!candidates.length)throw Error('Yahoo 未返回有效报价时间');const latest=candidates[0];
+  return make(a,latest.price,latest.time*1000,config.name);
  }
  if(adapter==='alpaca'){
   if(!env.ALPACA_KEY||!env.ALPACA_SECRET)throw Error('未配置 Alpaca API Key/Secret');
   const r=await fetch(url,{signal:AbortSignal.timeout(9000),headers:{'APCA-API-KEY-ID':env.ALPACA_KEY,'APCA-API-SECRET-KEY':env.ALPACA_SECRET}});
   if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(!j.trade?.p||!j.trade?.t)throw Error('Alpaca 未返回最新成交');
-  return make(a,j.trade.p,j.trade.t,config.name,'partial_market');
+  return make(a,j.trade.p,j.trade.t,config.name);
  }
  if(adapter==='frankfurter'){
   const j=await (await get(url)).json();if(!j.rates?.CNY)throw Error('汇率接口未返回 CNY 汇率');
