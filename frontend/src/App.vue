@@ -151,7 +151,7 @@ async function changeReturnsPeriod(){
   try {returnsData.value=await api('returns?period='+returnsPeriod.value);}
   catch(e){setMessage(errorText(e));}
 }
-const allocationShare=(items,item)=>{const total=items.reduce((s,x)=>s+(Number(x.value_cny)||0),0);return total>0?Math.max(0,Math.min(100,(Number(item.value_cny)||0)/total*100)):0};
+const allocationShare=(items,item)=>{if(items.some(x=>!x.complete))return 0;const total=items.reduce((s,x)=>s+(Number(x.value_cny)||0),0);return total>0?Math.max(0,Math.min(100,(Number(item.value_cny)||0)/total*100)):0};
 async function saveSourceConfig(item){
   try {await api('source-configs/'+item.id,'PUT',{name:item.name,url_template:item.url_template,enabled:item.enabled,priority:Number(item.priority)});sourceConfigs.value=await api('source-configs');setMessage(item.name+' 配置已保存');}
   catch(e){setMessage(errorText(e));}
@@ -261,6 +261,7 @@ onUnmounted(()=>clearInterval(timer));
 
       <template v-else-if="page==='资产配置分析'">
         <template v-if="allocation">
+          <p v-if="[...allocation.market,...allocation.currency,...allocation.sector].some(x=>!x.complete)" class="notice">部分行情或汇率已过期/缺失，相关分类金额和占比暂不完整，请先更新行情。</p>
           <section class="panel"><h2>按市场分布</h2><div v-for="x in allocation.market" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.market,x)+'%'}"></div></div><small>{{allocationShare(allocation.market,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
           <section class="panel"><h2>按币种分布（人民币折算）</h2><div v-for="x in allocation.currency" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.currency,x)+'%'}"></div></div><small>{{allocationShare(allocation.currency,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
           <section class="panel"><h2>按行业分布</h2><p class="muted">行业分类在资产管理中维护；未填写的资产归入「未分类」。</p><div v-for="x in allocation.sector" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.sector,x)+'%'}"></div></div><small>{{allocationShare(allocation.sector,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
