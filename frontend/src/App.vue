@@ -1,0 +1,240 @@
+<script setup>
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+
+const token = ref('');
+const inputToken = ref('');
+const loggedIn = ref(false);
+const loginError = ref('');
+const signingIn = ref(false);
+const page = ref('资产总览');
+const simple = ref(window.matchMedia('(max-width: 760px)').matches);
+const hideAmounts = ref(false);
+const loading = ref(false);
+const message = ref('');
+const data = ref(null);
+const assets = ref([]);
+const flows = ref([]);
+const snapshots = ref([]);
+const quotes = ref([]);
+const logs = ref([]);
+const editingId = ref('');
+const assetForm = ref({name:'',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1'});
+const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''});
+const settingForm = ref({year_start:''});
+const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
+const probeResult = ref([]);
+const menus = ['资产总览','资产管理','账户汇总','资金流水','资产快照','行情中心','行情日志','系统设置'];
+const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
+const errorText = e => e?.message || '请求失败';
+const api = async (path, method='GET', body) => {
+  const response = await fetch('/api/'+path, {
+    method,
+    headers: { Authorization: 'Bearer '+token.value, 'Content-Type':'application/json' },
+    ...(body === undefined ? {} : {body:JSON.stringify(body)})
+  });
+  const result = await response.json().catch(()=>({error:'服务器返回了无效响应'}));
+  if (!response.ok) throw new Error(result.error || ('HTTP '+response.status));
+  return result;
+};
+const setMessage = (s) => { message.value=s; };
+async function login(){
+  if(!inputToken.value || signingIn.value) return;
+  signingIn.value=true; loginError.value='';
+  token.value=inputToken.value;
+  try {
+    await api('overview');
+    loggedIn.value=true;
+    inputToken.value='';
+    await loadPage();
+  } catch(e) {
+    token.value='';
+    inputToken.value='';
+    loginError.value='密码错误或服务暂不可用';
+  } finally { signingIn.value=false; }
+}
+function logout(){
+  token.value=''; inputToken.value=''; loggedIn.value=false;
+  data.value=null; assets.value=[]; page.value='资产总览';
+}
+async function loadPage(){
+  if(!loggedIn.value) return;
+  loading.value=true; message.value='';
+  try {
+    if(page.value==='资产总览'||page.value==='账户汇总') data.value=await api('overview');
+    else if(page.value==='资产管理') assets.value=await api('assets');
+    else if(page.value==='资金流水') flows.value=await api('flows');
+    else if(page.value==='资产快照') snapshots.value=await api('snapshots');
+    else if(page.value==='行情中心') quotes.value=await api('quotes');
+    else if(page.value==='行情日志') logs.value=await api('logs');
+  } catch(e){setMessage(errorText(e));}
+  finally {loading.value=false;}
+}
+async function go(name){
+  page.value=name; editingId.value=''; await loadPage();
+}
+function editAsset(item){
+  editingId.value=item.id;
+  assetForm.value={name:item.name,account:item.account,market:item.market,symbol:item.symbol,currency:item.currency,quantity:item.quantity,cost:item.cost,manual_price:item.manual_price||'1'};
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function clearAssetForm(){
+  editingId.value='';
+  assetForm.value={name:'',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1'};
+}
+async function saveAsset(){
+  try {
+    const body={...assetForm.value};
+    await api(editingId.value?'assets/'+editingId.value:'assets',editingId.value?'PUT':'POST',body);
+    clearAssetForm(); await loadPage(); setMessage('资产已保存');
+  } catch(e){setMessage(errorText(e));}
+}
+async function deleteAsset(id){
+  if(!confirm('确定删除这项资产？')) return;
+  try {await api('assets/'+id,'DELETE');await loadPage();setMessage('已删除');}
+  catch(e){setMessage(errorText(e));}
+}
+async function saveFlow(){
+  try {await api('flows','POST',flowForm.value);flows.value=await api('flows');flowForm.value={day:new Date().toISOString().slice(0,10),amount:'',note:''};setMessage('资金流水已保存');}
+  catch(e){setMessage(errorText(e));}
+}
+async function makeSnapshot(){
+  try {const result=await api('snapshots','POST');snapshots.value=await api('snapshots');setMessage(result.ok?'快照已生成':result.error);}
+  catch(e){setMessage(errorText(e));}
+}
+async function deleteSnapshot(day){
+  if(!confirm('确定删除 '+day+' 的快照？')) return;
+  try {await api('snapshots/'+day,'DELETE');snapshots.value=await api('snapshots');}
+  catch(e){setMessage(errorText(e));}
+}
+async function refreshQuotes(){
+  if(loading.value)return;
+  loading.value=true;setMessage('正在更新行情，本次最多处理6个证券或汇率');
+  try {const result=await api('refresh','POST');await loadPage();setMessage('本批采集成功 '+result.filter(x=>x.ok).length+'/'+result.length+'；失败项目保留旧报价');}
+  catch(e){setMessage(errorText(e));}
+  finally{loading.value=false;}
+}
+async function probeQuotes(){
+  try {probeResult.value=await api('probe','POST',{...probeForm.value,name:'接口测试',quantity:'1',cost:'0'});}
+  catch(e){setMessage(errorText(e));}
+}
+async function saveSettings(){
+  try {await api('settings','POST',settingForm.value);setMessage('设置已保存');}
+  catch(e){setMessage(errorText(e));}
+}
+async function exportBackup(){
+  try {
+    const result=await api('export');
+    const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=url;a.download='www-qqq-backup.json';a.click();URL.revokeObjectURL(url);
+  } catch(e){setMessage(errorText(e));}
+}
+const grouped = computed(()=>{
+  const map=new Map();
+  for(const item of (data.value?.details||[])){if(!map.has(item.account))map.set(item.account,[]);map.get(item.account).push(item);}
+  return [...map.entries()];
+});
+let timer;
+onMounted(()=>{timer=setInterval(()=>{if(loggedIn.value&&!document.hidden&&page.value==='资产总览'&&!loading.value)loadPage();},60000);});
+onUnmounted(()=>clearInterval(timer));
+</script>
+
+<template>
+  <section v-if="!loggedIn" class="login-screen">
+    <form class="login-box" @submit.prevent="login">
+      <input v-model="inputToken" type="password" placeholder="请输入访问密码" autocomplete="current-password" autofocus required>
+      <button type="submit" :disabled="signingIn">{{signingIn?'验证中…':'进入'}}</button>
+      <p class="login-error">{{loginError}}</p>
+    </form>
+  </section>
+
+  <div v-else class="app-shell" :class="{simple}">
+    <header class="topbar">
+      <strong class="brand">WWW QQQ</strong>
+      <div class="top-actions">
+        <button class="subtle" @click="simple=!simple">{{simple?'管理模式':'展示模式'}}</button>
+        <button class="subtle" @click="hideAmounts=!hideAmounts">{{hideAmounts?'显示金额':'隐藏金额'}}</button>
+        <button class="subtle" @click="logout">退出</button>
+      </div>
+    </header>
+    <aside class="sidebar">
+      <button v-for="item in menus" :key="item" :class="{active:page===item}" @click="go(item)">{{item}}</button>
+    </aside>
+    <main class="main">
+      <div class="page-heading"><h1>{{page}}</h1><button v-if="page==='资产总览'||page==='行情中心'" @click="refreshQuotes" :disabled="loading">{{loading?'处理中…':'更新行情'}}</button></div>
+      <p v-if="message" class="notice" role="status">{{message}}</p>
+      <div v-if="loading" class="loading">正在加载…</div>
+
+      <template v-if="page==='资产总览'||page==='账户汇总'">
+        <template v-if="data">
+          <div class="summary-grid">
+            <article class="summary-card primary"><span>当前总资产（人民币）</span><strong>{{amount(data.total)}}</strong><small>{{data.complete?'当前估值完整':'存在缺失行情或汇率，暂不汇总'}}</small></article>
+            <article class="summary-card"><span>今日盈亏</span><strong>{{amount(data.daily)}}</strong><small>以最近一个连续交易日快照为基准</small></article>
+            <article class="summary-card"><span>今年总盈亏</span><strong>{{amount(data.yearly)}}</strong><small>按年初基准及资金流水计算</small></article>
+          </div>
+          <template v-if="page==='账户汇总'">
+            <section v-for="[account,items] in grouped" :key="account" class="panel">
+              <h2>{{account}}</h2>
+              <div v-for="item in items" :key="item.id" class="mobile-asset">
+                <div><b>{{item.name}}</b><small>{{item.market}} · {{item.symbol}} · {{item.currency}}</small></div><strong>{{amount(item.amount)}}</strong>
+              </div>
+            </section>
+          </template>
+          <section v-else class="panel">
+            <div class="panel-heading"><h2>资产明细</h2><span class="muted">报价时间以数据源返回为准</span></div>
+            <div class="table-wrap"><table><thead><tr><th>账户</th><th>资产</th><th>市场</th><th>数量</th><th>价格</th><th>币种</th><th>人民币市值</th><th>持仓盈亏</th><th>报价时间</th></tr></thead>
+              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td></tr></tbody>
+            </table></div>
+          </section>
+          <p class="footnote">行情可能存在延迟；免费数据源不保证实时性。当前版本用于资产记录与估值核对，不用于交易执行。</p>
+        </template>
+      </template>
+
+      <template v-else-if="page==='资产管理'">
+        <section class="panel">
+          <h2>{{editingId?'编辑资产':'新增资产'}}</h2>
+          <form class="form-grid" @submit.prevent="saveAsset">
+            <label>资产名称<input v-model.trim="assetForm.name" required maxlength="100"></label>
+            <label>账户<input v-model.trim="assetForm.account" required maxlength="100"></label>
+            <label>市场<select v-model="assetForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option><option value="CASH">现金</option><option value="MANUAL">手动估值</option></select></label>
+            <label>证券代码<input v-model.trim="assetForm.symbol" :disabled="assetForm.market==='CASH'||assetForm.market==='MANUAL'" placeholder="例如 SH600900 / NVDA"></label>
+            <label>币种<select v-model="assetForm.currency"><option v-for="c in ['CNY','USD','HKD','JPY','EUR','GBP','SGD']" :key="c">{{c}}</option></select></label>
+            <label>持有数量 / 现金余额<input v-model="assetForm.quantity" inputmode="decimal" required></label>
+            <label>单位成本<input v-model="assetForm.cost" inputmode="decimal" required></label>
+            <label v-if="assetForm.market==='MANUAL'">手动单价<input v-model="assetForm.manual_price" inputmode="decimal" required></label>
+            <div class="form-actions"><button type="submit">{{editingId?'保存修改':'添加资产'}}</button><button v-if="editingId" type="button" class="secondary" @click="clearAssetForm">取消</button></div>
+          </form>
+        </section>
+        <section class="panel"><h2>已有资产</h2><div class="table-wrap"><table><thead><tr><th>名称</th><th>账户</th><th>市场</th><th>代码</th><th>数量</th><th>操作</th></tr></thead><tbody>
+          <tr v-for="x in assets" :key="x.id"><td>{{x.name}}</td><td>{{x.account}}</td><td>{{x.market}}</td><td>{{x.symbol||'—'}}</td><td>{{amount(x.quantity)}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
+        </tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='资金流水'">
+        <section class="panel"><h2>登记外部资金流</h2><p class="muted">正数代表外部转入，负数代表外部转出。自己的账户之间转账不要登记为收益或外部现金流。</p>
+          <form class="form-grid" @submit.prevent="saveFlow"><label>日期<input v-model="flowForm.day" type="date" required></label><label>人民币金额<input v-model="flowForm.amount" inputmode="decimal" required placeholder="例如 10000 或 -5000"></label><label class="wide">备注<input v-model="flowForm.note" maxlength="200"></label><div class="form-actions"><button>保存流水</button></div></form>
+        </section>
+        <section class="panel"><h2>流水记录</h2><div class="table-wrap"><table><thead><tr><th>日期</th><th>金额</th><th>备注</th></tr></thead><tbody><tr v-for="x in flows" :key="x.id"><td>{{x.day}}</td><td>{{amount(x.amount)}}</td><td>{{x.note}}</td></tr></tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='资产快照'">
+        <section class="panel"><div class="panel-heading"><h2>每日资产快照</h2><button @click="makeSnapshot">生成今日快照</button></div><div class="table-wrap"><table><thead><tr><th>日期</th><th>总资产（人民币）</th><th>生成时间</th><th>操作</th></tr></thead><tbody><tr v-for="x in snapshots" :key="x.day"><td>{{x.day}}</td><td>{{amount(x.total)}}</td><td>{{x.created_at}}</td><td><button class="small danger" @click="deleteSnapshot(x.day)">删除</button></td></tr></tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='行情中心'">
+        <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
+          <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?x.quote.price+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
+        </section>
+        <section class="panel"><h2>已保存行情</h2><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>价格</th><th>币种</th><th>数据源</th><th>实际报价时间</th><th>获取时间</th><th>质量</th></tr></thead><tbody><tr v-for="x in quotes" :key="x.market+x.symbol"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.source}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='行情日志'">
+        <section class="panel"><h2>最近采集记录</h2><div class="table-wrap"><table><thead><tr><th>时间</th><th>市场</th><th>代码</th><th>接口</th><th>结果</th><th>详情</th></tr></thead><tbody><tr v-for="x in logs" :key="x.id"><td>{{x.created_at}}</td><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source}}</td><td :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</td><td>{{x.detail}}</td></tr></tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='系统设置'">
+        <section class="panel"><h2>年度基准</h2><form class="form-grid" @submit.prevent="saveSettings"><label>年初总资产（人民币）<input v-model="settingForm.year_start" inputmode="decimal" required></label><div class="form-actions"><button>保存设置</button></div></form></section>
+        <section class="panel"><h2>数据备份</h2><p class="muted">导出当前资产、行情、快照、流水及设置 JSON。</p><button @click="exportBackup">导出 JSON 备份</button></section>
+      </template>
+    </main>
+  </div>
+</template>
