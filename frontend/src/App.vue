@@ -21,6 +21,7 @@ const trades = ref([]);
 const dividends = ref([]);
 const transfers = ref([]);
 const performance = ref(null);
+const accounts = ref([]);
 const transferForm = ref({from_asset_id:'',to_asset_id:'',day:new Date().toISOString().slice(0,10),amount:'',fee:'0',note:''});
 const tradeForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),side:'BUY',quantity:'',price:'',fee:'0',note:''});
 const dividendForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),gross_amount:'',tax_amount:'0',note:''});
@@ -30,7 +31,7 @@ const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''
 const settingForm = ref({year_start:''});
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
-const menus = ['资产总览','资产管理','账户汇总','交易记录','分红记录','现金划转','收益分析','资金流水','资产快照','行情中心','行情日志','系统设置'];
+const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','现金划转','收益分析','资金流水','资产快照','行情中心','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
@@ -69,6 +70,7 @@ async function loadPage(){
   try {
     if(page.value==='资产总览'||page.value==='账户汇总') data.value=await api('overview');
     else if(page.value==='资产管理') assets.value=await api('assets');
+    else if(page.value==='账户管理') { assets.value=await api('assets'); accounts.value=await api('accounts'); }
     else if(page.value==='资金流水') flows.value=await api('flows');
     else if(page.value==='资产快照') snapshots.value=await api('snapshots');
     else if(page.value==='行情中心') quotes.value=await api('quotes');
@@ -151,6 +153,7 @@ async function exportBackup(){
     const a=document.createElement('a');a.href=url;a.download='www-qqq-backup.json';a.click();URL.revokeObjectURL(url);
   } catch(e){setMessage(errorText(e));}
 }
+const snapshotPoints = computed(()=>{const items=[...snapshots.value].filter(x=>Number.isFinite(Number(x.total))).sort((a,b)=>a.day.localeCompare(b.day));if(items.length<2)return '';const vals=items.map(x=>Number(x.total)),lo=Math.min(...vals),hi=Math.max(...vals),span=hi-lo||1;return vals.map((v,i)=>`${40+i*720/(vals.length-1)},${180-(v-lo)*145/span}`).join(' ')});
 const grouped = computed(()=>{
   const map=new Map();
   for(const item of (data.value?.details||[])){if(!map.has(item.account))map.set(item.account,[]);map.get(item.account).push(item);}
@@ -232,6 +235,13 @@ onUnmounted(()=>clearInterval(timer));
         </tbody></table></div></section>
       </template>
 
+      <template v-else-if="page==='账户管理'">
+        <section class="panel"><div class="panel-heading"><h2>账户概览</h2><span class="muted">账户由资产管理中的账户名称自动归集</span></div><div class="account-grid">
+          <article v-for="x in accounts" :key="x.name" class="account-card"><b>{{x.name}}</b><strong>{{x.complete?amount(x.total_cny)+' CNY':'估值不完整'}}</strong><small>{{x.assets}} 项资产 · {{x.cash_assets}} 个现金账户</small><div v-for="cash in x.cash" :key="cash.id" class="cash-line"><span>{{cash.name}} · {{cash.currency}}</span><b>{{amount(cash.balance)}}</b></div></article>
+        </div></section>
+        <section class="panel"><h2>账户与现金账户说明</h2><p class="muted">新增资产时填写相同的账户名称，即可归入同一账户。证券买卖和分红会自动更新同账户、同币种的现金资产。请先为每个证券账户建立对应币种的现金资产，才能登记交易。</p><button @click="go('资产管理')">前往资产管理</button></section>
+      </template>
+
       <template v-else-if="page==='交易记录'">
         <section class="panel"><h2>登记证券交易</h2><p class="muted">买入按含手续费成本加权计算；卖出按当前加权平均成本计算已实现盈亏。原有资产持仓作为期初持仓保留。</p>
           <form class="form-grid" @submit.prevent="saveTrade">
@@ -298,6 +308,7 @@ onUnmounted(()=>clearInterval(timer));
       </template>
 
       <template v-else-if="page==='资产快照'">
+        <section class="panel"><h2>资产变化趋势（人民币）</h2><p class="muted">仅展示已成功生成的历史快照；不插值、不补造缺失日期。</p><svg v-if="snapshotPoints" class="trend-chart" viewBox="0 0 800 220" role="img" aria-label="资产历史变化折线图"><line x1="40" y1="180" x2="760" y2="180" stroke="#dbe3ec"/><polyline :points="snapshotPoints" fill="none" stroke="#376b91" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><p v-else class="muted">至少需要两条有效快照才能绘制趋势。</p></section>
         <section class="panel"><div class="panel-heading"><h2>每日资产快照</h2><button @click="makeSnapshot">生成今日快照</button></div><div class="table-wrap"><table><thead><tr><th>日期</th><th>总资产（人民币）</th><th>生成时间</th><th>操作</th></tr></thead><tbody><tr v-for="x in snapshots" :key="x.day"><td>{{x.day}}</td><td>{{amount(x.total)}}</td><td>{{x.created_at}}</td><td><button class="small danger" @click="deleteSnapshot(x.day)">删除</button></td></tr></tbody></table></div></section>
       </template>
 
