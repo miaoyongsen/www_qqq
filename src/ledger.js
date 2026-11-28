@@ -13,7 +13,7 @@ export function validateTrade(input, currentQuantity, averageCost) {
   let nextQuantity, nextCost, realized;
   if(side==='BUY') {
     nextQuantity=held.plus(quantity);
-    nextCost=held.isZero()?price:held.times(cost).plus(quantity.times(price)).plus(fee).div(nextQuantity);
+    nextCost=held.times(cost).plus(quantity.times(price)).plus(fee).div(nextQuantity);
     realized=new (cost.constructor)(0);
   } else {
     nextQuantity=held.minus(quantity);
