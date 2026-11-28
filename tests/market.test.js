@@ -46,3 +46,8 @@ test('normalizes exchange-listed crypto and commodity symbols for Yahoo',()=>{
 test('normalizes Hong Kong symbols without losing leading zeros',()=>{
   assert.equal(symbols({market:'HK',symbol:'00005',currency:'HKD'}).yahoo_symbol,'0005.HK');
 });
+
+test('US ticker suffix is optional for QQQM',()=>{
+  assert.equal(symbols({market:'US',symbol:'qqqm.us',currency:'USD'}).yahoo_symbol,'QQQM');
+  assert.equal(symbols({market:'US',symbol:'qqqm',currency:'USD'}).symbol,'QQQM');
+});
