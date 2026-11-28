@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateTrade,validateDividend} from '../src/ledger.js';
+import {validateTrade,validateDividend,cashForTrade,cashForDividend,cashTransfer} from '../src/ledger.js';
 
 test('buy updates weighted average cost including fee',()=>{
   const x=validateTrade({side:'BUY',quantity:'10',price:'12',fee:'2'},'10','10');
@@ -27,4 +27,23 @@ test('dividend tax cannot exceed gross',()=>{
 test('opening position includes buy fee in average cost',()=>{
   const x=validateTrade({side:'BUY',quantity:'10',price:'12',fee:'2'},'0','0');
   assert.equal(x.nextCost,'12.2');
+});
+
+test('buy debits cash including fees',()=>{
+  assert.deepEqual(cashForTrade('10','12','2','BUY','500'),{change:'-122',balance:'378'});
+});
+test('sell credits cash after fees',()=>{
+  assert.deepEqual(cashForTrade('5','15','1','SELL','100'),{change:'74',balance:'174'});
+});
+test('buy cannot overdraw cash',()=>{
+  assert.throws(()=>cashForTrade('10','12','2','BUY','100'),/现金余额不足/);
+});
+test('dividend credits net cash',()=>{
+  assert.deepEqual(cashForDividend('90','10'),{change:'90',balance:'100'});
+});
+test('cash transfer is balance neutral before fee',()=>{
+  assert.deepEqual(cashTransfer('50','2','100','5'),{from:'48',to:'55'});
+});
+test('cash transfer rejects insufficient balance',()=>{
+  assert.throws(()=>cashTransfer('99','2','100','0'),/余额不足/);
 });
