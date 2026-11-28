@@ -45,7 +45,7 @@ const probeResult = ref([]);
 const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','交易日历','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值'}[v]||v||'未知');
-const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',daily_reference:'每日参考汇率'}[v]||v||'未知');
+const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',holiday:'节假日休市',early_close:'提前收市',daily_reference:'每日参考汇率'}[v]||v||'未知');
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
   const response = await fetch('/api/'+path, {
@@ -434,10 +434,10 @@ onUnmounted(()=>clearInterval(timer));
       <template v-else-if="page==='交易日历'">
         <section class="panel"><h2>添加 / 更新交易日历</h2><p class="muted">用于修正常规交易时段判断。2026 年已预置上交所、港交所及 NYSE 公布的节假日/提前收市安排。请以对应交易所最新公告为准。</p>
           <form class="form-grid" @submit.prevent="saveMarketHoliday">
-            <label>市场<select v-model="marketHolidayForm.market"><option value="CN">A股（上交所日历）</option><option value="HK">港股（港交所日历）</option><option value="US">美股（NYSE日历）</option></select></label>
+            <label>市场<select v-model="marketHolidayForm.market" @change="marketHolidayForm.kind='closed'"><option value="CN">A股（上交所日历）</option><option value="HK">港股（港交所日历）</option><option value="US">美股（NYSE日历）</option></select></label>
             <label>日期<input v-model="marketHolidayForm.day" type="date" required></label>
             <label>名称<input v-model.trim="marketHolidayForm.name" maxlength="80" required placeholder="例如 春节 / Thanksgiving"></label>
-            <label>类型<select v-model="marketHolidayForm.kind"><option value="closed">全天休市</option><option value="early_close">提前收市（美股）</option></select></label>
+            <label>类型<select v-model="marketHolidayForm.kind"><option value="closed">全天休市</option><option value="early_close" :disabled="marketHolidayForm.market!=='US'">提前收市（美股）</option></select></label>
             <label v-if="marketHolidayForm.kind==='early_close'">提前收市时间（当地时间）<input v-model="marketHolidayForm.close_time" type="time" required></label>
             <label class="wide">公告来源 URL<input v-model.trim="marketHolidayForm.source_url" type="url" maxlength="500" placeholder="交易所官方公告地址"></label>
             <div class="form-actions"><button>保存交易日历</button></div>
