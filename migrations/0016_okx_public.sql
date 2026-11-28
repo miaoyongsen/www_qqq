@@ -1,0 +1,1 @@
+INSERT OR IGNORE INTO market_source_configs(id,name,market,adapter,url_template,enabled,priority,updated_at) VALUES ('okx_public_crypto','OKX 欧易（USDT≈USD估值）','CRYPTO','okx_public','https://www.okx.com/api/v5/market/ticker?instId={symbol}-USDT',1,20,datetime('now'));
