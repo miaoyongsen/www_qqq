@@ -30,7 +30,8 @@ function make(a,price,time,source,quality=null,previousClose=null){
  return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,previous_close:previousClose&&decimal(String(previousClose)).gt(0)?decimal(String(previousClose)).toFixed():null,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality:quality||quoteSession(a.market,t.toISOString())};
 }
 export function symbols(a){
- const s=String(a.symbol||'').toUpperCase();
+ const raw=String(a.symbol||'').trim().toUpperCase();
+ const s=a.market==='US'?raw.replace(/\.US$/,''):raw;
  let tencent=s,sina=s,yahoo=s,secid='';
  if(a.market==='CN'){
   if(!/^(SH|SZ|BJ)\d{6}$/.test(s))throw Error('A股代码格式错误');
