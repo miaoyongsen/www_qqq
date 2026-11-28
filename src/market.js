@@ -12,6 +12,7 @@ export function validateSourceConfig(x){
  let u;try{u=new URL(sample)}catch{throw Error('接口地址格式不正确')}
  if(u.protocol!=='https:'||u.username||u.password||blockedHost(u.hostname))throw Error('仅允许公网 HTTPS 接口，不允许本机、内网或带账号密码的地址');
  if(!Number.isInteger(priority)||priority<1||priority>999)throw Error('优先级必须为 1 到 999');
+ if(adapter==='alpaca'&&u.hostname!=='data.alpaca.markets')throw Error('Alpaca 数据源只能使用官方 data.alpaca.markets 域名，避免 API 密钥泄露');
  if(adapter==='sina'&&market!=='CN')throw Error('新浪适配器目前只支持 A 股');
  if(adapter==='frankfurter'&&market!=='FX')throw Error('Frankfurter 适配器仅支持汇率');
  if(adapter==='alpaca'&&market!=='US')throw Error('Alpaca 适配器仅支持美股');
@@ -50,6 +51,7 @@ function endpoint(config,a){
  if(/\{[a-z_]+\}/i.test(out))throw Error('接口地址包含未识别变量');
  const u=new URL(out);
  if(u.protocol!=='https:'||blockedHost(u.hostname))throw Error('接口地址不安全');
+ if(config.adapter==='alpaca'&&u.hostname!=='data.alpaca.markets')throw Error('Alpaca 数据源只能使用官方域名');
  return u.toString();
 }
 async function parse(config,a,env){
