@@ -1,9 +1,21 @@
 # WWW QQQ
-个人资产管理平台。桌面管理、手机简洁展示。
+个人资产管理平台：Vue 3 + Vite 前端，Cloudflare Workers API，D1/SQLite 兼容数据库。
 
-初始版本采用 Cloudflare Workers + D1，默认使用平台 HTTPS，无需自购证书。真实资产及密钥禁止提交仓库。
+## 前端开发
+- Node.js 20+
+- `npm install`
+- `npm run dev`
+- `npm run build`
 
-## 部署
-安装 Node.js 22，执行 `npm install`、`npx wrangler login`、`npx wrangler d1 create www-qqq`，将返回的数据库 ID 填入 wrangler.toml，然后执行 `npx wrangler d1 migrations apply www-qqq --remote`、`npx wrangler secret put ADMIN_TOKEN`（至少32位随机字符）、`npm run deploy`。
+Vite 将 `frontend/` 编译到 `dist/`，Workers 静态资源从 `dist/` 提供。
 
-本版本为基础开发版，行情接口需实际联调，不保证免费报价实时。账户余额需要人工核对。
+## VPS 开发运行
+当前 VPS 使用 Wrangler 本地开发运行模式，数据保存在本地 Wrangler D1 SQLite 目录。部署脚本位于 `update.sh`：
+`bash /root/www_m/update.sh`
+
+## 重要说明
+- 前端密码页只负责交互；所有 API 仍由 Worker 使用 ADMIN_TOKEN 验证。
+- 资产及行情数据仅作记录估值；免费行情源不保证实时。
+- 交易流水、分红、成本批次、汇率历史重估、旧项目数据导入尚未完成。
+- 公网 HTTP 不适合提交真实资产或敏感密钥；正式使用前需部署 HTTPS 并完成安全检查。
+- 不要提交 .dev.vars、真实资产数据或数据库文件。
