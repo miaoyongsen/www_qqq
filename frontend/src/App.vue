@@ -9,6 +9,17 @@ const signingIn = ref(false);
 const page = ref('资产总览');
 const simple = ref(window.matchMedia('(max-width: 760px)').matches);
 const hideAmounts = ref(false);
+const darkMode = ref(false);
+try { darkMode.value = localStorage.getItem('www-qqq-theme') === 'dark'; } catch {}
+function applyTheme(){
+  document.documentElement.dataset.theme = darkMode.value ? 'dark' : 'light';
+}
+function toggleTheme(){
+  darkMode.value = !darkMode.value;
+  applyTheme();
+  try { localStorage.setItem('www-qqq-theme', darkMode.value ? 'dark' : 'light'); } catch {}
+}
+applyTheme();
 const loading = ref(false);
 const message = ref('');
 const data = ref(null);
@@ -244,6 +255,7 @@ onUnmounted(()=>clearInterval(timer));
     <header class="topbar">
       <strong class="brand">WWW QQQ</strong>
       <div class="top-actions">
+        <button class="subtle theme-toggle" type="button" @click="toggleTheme" :aria-pressed="darkMode" :aria-label="darkMode?'切换日间模式':'切换夜间模式'">{{darkMode?'☀ 日间':'☾ 夜间'}}</button>
         <button class="subtle" @click="simple=!simple">{{simple?'管理模式':'展示模式'}}</button>
         <button class="subtle" @click="hideAmounts=!hideAmounts">{{hideAmounts?'显示金额':'隐藏金额'}}</button>
         <button class="subtle" @click="logout">退出</button>
