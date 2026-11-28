@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateSourceConfig,symbols} from '../src/market.js';
+import {validateSourceConfig,symbols,parseSinaUS} from '../src/market.js';
 
 const base={id:'sina_cn',name:'新浪财经',market:'CN',adapter:'sina',url_template:'https://hq.sinajs.cn/list={sina_symbol}',enabled:1,priority:40};
 
@@ -21,7 +21,7 @@ test('rejects localhost and private network endpoints',()=>{
 });
 
 test('rejects unsupported adapter-market combinations',()=>{
-  assert.throws(()=>validateSourceConfig({...base,market:'US'}),/新浪适配器/);
+  assert.throws(()=>validateSourceConfig({...base,market:'HK'}),/新浪适配器/);
 });
 
 test('rejects invalid priority and overlong URL',()=>{
@@ -50,4 +50,14 @@ test('normalizes Hong Kong symbols without losing leading zeros',()=>{
 test('US ticker suffix is optional for QQQM',()=>{
   assert.equal(symbols({market:'US',symbol:'qqqm.us',currency:'USD'}).yahoo_symbol,'QQQM');
   assert.equal(symbols({market:'US',symbol:'qqqm',currency:'USD'}).symbol,'QQQM');
+});
+
+test('Sina US selects newer extended quote with Eastern timezone',()=>{
+ const f=Array(36).fill('');f[1]='100';f[3]='2025-01-07 05:00:00';f[21]='101';f[24]='2025-01-06 17:00:00';f[26]='99';
+ const q=parseSinaUS({market:'US',symbol:'QQQM',currency:'USD'},f,'Sina');
+ assert.equal(q.price,'101');assert.equal(q.quoted_at,'2025-01-06T22:00:00.000Z');assert.equal(q.quality,'after_hours');
+});
+test('Sina US ignores extended prices without a complete timestamp',()=>{
+ const f=Array(36).fill('');f[1]='100';f[3]='2025-01-07 05:00:00';f[21]='101';f[24]='17:00';f[26]='99';
+ assert.equal(parseSinaUS({market:'US',symbol:'QQQM',currency:'USD'},f,'Sina').price,'100');
 });
