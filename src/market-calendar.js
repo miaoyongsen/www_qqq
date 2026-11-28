@@ -1,6 +1,6 @@
 const zones={CN:'Asia/Shanghai',HK:'Asia/Hong_Kong',US:'America/New_York'};
 function parts(value,zone){
- const f=new Intl.DateTimeFormat('en-US',{timeZone:zone,weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ const f=new Intl.DateTimeFormat('en-US',{timeZone:zone,weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
  const p=Object.fromEntries(f.formatToParts(new Date(value)).map(x=>[x.type,x.value]));
  return {weekday:p.weekday,year:p.year,month:p.month,day:p.day,hour:Number(p.hour),minute:Number(p.minute),time:p.hour+':'+p.minute,date:p.year+'-'+p.month+'-'+p.day};
 }
