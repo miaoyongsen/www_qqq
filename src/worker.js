@@ -78,6 +78,21 @@ if(p==='/api/trades'&&m==='POST'){
  return json({id,quantity:t.nextQuantity,average_cost:t.nextCost,realized_pnl:t.realized,cash_balance:nextCash.toFixed(),cash_change:cashChange.toFixed()},201);
 }
 if(p==='/api/trades'&&m==='GET')return json(await rows(env.DB,'SELECT t.*,a.name asset_name,a.symbol,a.currency,ca.name cash_asset_name FROM trades t JOIN assets a ON a.id=t.asset_id LEFT JOIN assets ca ON ca.id=t.cash_asset_id ORDER BY t.day DESC,t.created_at DESC LIMIT 2000'));
+if(p==='/api/dividend-events'&&m==='GET')return json(await rows(env.DB,'SELECT e.*,a.name asset_name,a.symbol,a.quantity current_quantity FROM dividend_events e JOIN assets a ON a.id=e.asset_id ORDER BY e.pay_date DESC,e.ex_date DESC'));
+if(p==='/api/dividend-events'&&m==='POST'){
+ const x=await req.json(),a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.asset_id||'')).first();if(!a||!['CN','HK','US'].includes(a.market))throw Error('请选择有效的证券资产');
+ const ex=String(x.ex_date||''),pay=String(x.pay_date||''),per=decimal(String(x.per_share));
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(ex)||!/^\d{4}-\d{2}-\d{2}$/.test(pay)||Number.isNaN(Date.parse(ex+'T00:00:00Z'))||Number.isNaN(Date.parse(pay+'T00:00:00Z'))||pay<ex)throw Error('除权日或派息日无效，派息日不能早于除权日');
+ if(per.lte(0))throw Error('每股分红必须大于0');
+ const shares=decimal(a.quantity);if(shares.lte(0))throw Error('当前持仓数量为0，无法预估分红');
+ const id=crypto.randomUUID(),gross=shares.times(per);
+ await env.DB.prepare('INSERT INTO dividend_events(id,asset_id,ex_date,pay_date,currency,per_share,expected_shares,expected_gross,status,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,ex,pay,a.currency,per.toFixed(),shares.toFixed(),gross.toFixed(),'planned',String(x.note||'').slice(0,200),new Date().toISOString()).run();
+ return json({id,expected_shares:shares.toFixed(),expected_gross:gross.toFixed(),currency:a.currency},201);
+}
+if(p.startsWith('/api/dividend-events/')&&m==='PUT'){
+ const id=p.split('/').pop(),x=await req.json(),status=String(x.status||'');if(!['planned','paid','cancelled'].includes(status))throw Error('分红计划状态无效');
+ const result=await env.DB.prepare('UPDATE dividend_events SET status=? WHERE id=?').bind(status,id).run();if(!result.meta?.changes)throw Error('分红计划不存在');return json({ok:true});
+}
 if(p==='/api/dividends'&&m==='GET')return json(await rows(env.DB,'SELECT d.*,a.name asset_name,a.symbol,ca.name cash_asset_name FROM dividends d JOIN assets a ON a.id=d.asset_id LEFT JOIN assets ca ON ca.id=d.cash_asset_id ORDER BY d.day DESC,d.created_at DESC LIMIT 2000'));
 if(p==='/api/dividends'&&m==='POST'){
  const x=await req.json(),a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.asset_id||'')).first();
@@ -133,5 +148,5 @@ if(p==='/api/performance'&&m==='GET'){
 if(p==='/api/flows'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM flows ORDER BY day DESC'));
 if(p==='/api/flows'&&m==='POST'){const x=await req.json();if(!/^\d{4}-\d{2}-\d{2}$/.test(x.day))throw Error('无效日期');await env.DB.prepare('INSERT INTO flows VALUES(?,?,?,?)').bind(crypto.randomUUID(),x.day,decimal(x.amount).toFixed(),String(x.note||'').slice(0,200)).run();return json({ok:true})}
 if(p==='/api/settings'&&m==='POST'){const x=await req.json();await env.DB.prepare("INSERT INTO settings VALUES('year_start',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(decimal(x.year_start).toFixed()).run();return json({ok:true})}
-if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','snapshots','flows','trades','dividends','cash_transfers','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
+if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','snapshots','flows','trades','dividends','cash_transfers','dividend_events','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
 return json({error:'不存在'},404)}catch(e){return json({error:String(e.message).slice(0,250)},400)}},async scheduled(event,env,ctx){ctx.waitUntil((async()=>{await update(env);if(event.cron==='50 15 * * *')await snapshot(env);await env.DB.prepare('DELETE FROM market_logs WHERE id NOT IN (SELECT id FROM market_logs ORDER BY id DESC LIMIT 2000)').run()})())}};
