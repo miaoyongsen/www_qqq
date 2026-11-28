@@ -8,6 +8,7 @@ export function validateSourceConfig(x){
  if(!/^[a-z0-9_-]{2,60}$/.test(id)||!name||name.length>60||!markets.has(market)||!adapters.has(adapter))throw Error('数据源名称、市场或适配类型无效');
  if(!url_template||url_template.length>600||/[\r\n]/.test(url_template))throw Error('接口地址无效');
  const sample=url_template.replaceAll('{symbol}','SH600900').replaceAll('{sina_symbol}','sh600900').replaceAll('{yahoo_symbol}','600900.SS').replaceAll('{secid}','1.600900').replaceAll('{market}','CN').replaceAll('{currency}','CNY');
+ if(/[{}]/.test(sample))throw Error('接口地址包含不支持的变量');
  let u;try{u=new URL(sample)}catch{throw Error('接口地址格式不正确')}
  if(u.protocol!=='https:'||u.username||u.password||blockedHost(u.hostname))throw Error('仅允许公网 HTTPS 接口，不允许本机、内网或带账号密码的地址');
  if(!Number.isInteger(priority)||priority<1||priority>999)throw Error('优先级必须为 1 到 999');
