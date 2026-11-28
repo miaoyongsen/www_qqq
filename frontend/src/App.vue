@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
-const token = ref('');
+const checkingSession = ref(true);
 const inputToken = ref('');
 const loggedIn = ref(false);
 const loginError = ref('');
@@ -63,32 +63,31 @@ const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
   const response = await fetch('/api/'+path, {
     method,
-    headers: { Authorization: 'Bearer '+token.value, 'Content-Type':'application/json' },
+    credentials:'same-origin',
+    headers: { 'Content-Type':'application/json' },
     ...(body === undefined ? {} : {body:JSON.stringify(body)})
   });
   const result = await response.json().catch(()=>({error:'服务器返回了无效响应'}));
+  if(response.status===401 && path!=='login'){loggedIn.value=false;data.value=null;}
   if (!response.ok) throw new Error(result.error || ('HTTP '+response.status));
   return result;
 };
 const setMessage = (s) => { message.value=s; };
 async function login(){
-  if(!inputToken.value || signingIn.value) return;
-  signingIn.value=true; loginError.value='';
-  token.value=inputToken.value;
-  try {
-    await api('overview');
-    loggedIn.value=true;
-    inputToken.value='';
-    await loadPage();
-  } catch(e) {
-    token.value='';
-    inputToken.value='';
-    loginError.value='密码错误或服务暂不可用';
-  } finally { signingIn.value=false; }
+ if(!inputToken.value||signingIn.value)return;
+ signingIn.value=true;loginError.value='';
+ try {await api('login','POST',{password:inputToken.value});loggedIn.value=true;await loadPage();}
+ catch(e){loggedIn.value=false;loginError.value=errorText(e);}
+ finally{inputToken.value='';signingIn.value=false;}
 }
-function logout(){
-  token.value=''; inputToken.value=''; loggedIn.value=false;
-  data.value=null; assets.value=[]; page.value='资产总览';
+async function logout(){
+ try{await api('logout','POST');loggedIn.value=false;data.value=null;assets.value=[];page.value='资产总览';}
+ catch(e){setMessage(errorText(e));}
+}
+async function restoreSession(){
+ try{await api('session');loggedIn.value=true;await loadPage();}
+ catch{loggedIn.value=false;}
+ finally{checkingSession.value=false;}
 }
 async function loadPage(){
   if(!loggedIn.value) return;
@@ -238,12 +237,13 @@ const grouped = computed(()=>{
   return [...map.entries()];
 });
 let timer;
-onMounted(()=>{timer=setInterval(()=>{if(loggedIn.value&&!document.hidden&&page.value==='资产总览'&&!loading.value)loadPage();},60000);});
+onMounted(()=>{restoreSession();timer=setInterval(()=>{if(loggedIn.value&&!document.hidden&&page.value==='资产总览'&&!loading.value)loadPage();},60000);});
 onUnmounted(()=>clearInterval(timer));
 </script>
 
 <template>
-  <section v-if="!loggedIn" class="login-screen">
+  <section v-if="checkingSession" class="login-screen"></section>
+  <section v-else-if="!loggedIn" class="login-screen">
     <form class="login-box" @submit.prevent="login">
       <input v-model="inputToken" type="password" placeholder="请输入访问密码" autocomplete="current-password" autofocus required>
       <button type="submit" :disabled="signingIn">{{signingIn?'验证中…':'进入'}}</button>
