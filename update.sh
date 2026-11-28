@@ -7,8 +7,13 @@ PIDFILE=.www.pid
 LOG=www.log
 exec 9>.update.lock
 flock -n 9 || { echo "已有更新任务正在运行"; exit 1; }
-echo "[1/5] 拉取最新代码"
-git pull --ff-only origin main
+echo "[1/5] 固定使用国内 GitHub 加速源"
+git remote set-url origin https://ghfast.top/https://github.com/miaoyongsen/www_qqq.git
+echo "[1/5] 拉取最新代码：$(git remote get-url origin)"
+if ! GIT_TERMINAL_PROMPT=0 timeout 120 git -c http.version=HTTP/1.1 pull --ff-only origin main; then
+  echo "国内加速源拉取失败或超时。请检查 ghfast.top 网络状态；旧服务不会因此被停止。"
+  exit 1
+fi
 echo "[2/5] 安装依赖及编译检查"
 npm install
 if node -e 'process.exit(require("./package.json").scripts?.build ? 0 : 1)'; then
