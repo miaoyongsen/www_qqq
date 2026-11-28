@@ -8,7 +8,7 @@ class MigrationTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.db.execute("PRAGMA foreign_keys=ON")
-        for name in ("0001.sql", "0002_ledger.sql", "0003_cash_accounts.sql"):
+        for name in ("0001.sql", "0002_ledger.sql", "0003_cash_accounts.sql", "0004_market_sources.sql"):
             self.db.executescript((ROOT / "migrations" / name).read_text(encoding="utf-8"))
         self.db.execute(
             "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,version) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -25,9 +25,13 @@ class MigrationTests(unittest.TestCase):
 
     def test_migrations_create_ledger_tables_and_version_column(self):
         tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertTrue({"trades", "dividends", "cash_transfers"}.issubset(tables))
+        self.assertTrue({"trades", "dividends", "cash_transfers", "market_source_configs", "source_quotes"}.issubset(tables))
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(assets)")}
         self.assertIn("version", columns)
+        sources = {r[0] for r in self.db.execute("SELECT id FROM market_source_configs")}
+        self.assertIn("sina_cn", sources)
+        self.assertIn("tencent_cn", sources)
+        self.assertIn("frankfurter_fx", sources)
 
     def test_trade_guard_accepts_matching_versions(self):
         self.db.execute("UPDATE assets SET quantity='12',cost='11',version=1 WHERE id='stock' AND version=0")
