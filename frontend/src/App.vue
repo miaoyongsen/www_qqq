@@ -57,8 +57,8 @@ const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
 const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益日历','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','交易日历','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
-const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',early_close:'提前收市',continuous:'全天交易',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值'}[v]||v||'未知');
-const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',holiday:'节假日休市',early_close:'提前收市',continuous:'全天交易',daily_reference:'每日参考汇率'}[v]||v||'未知');
+const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',early_close:'提前收市',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值'}[v]||v||'未知');
+const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',holiday:'节假日休市',early_close:'提前收市',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率'}[v]||v||'未知');
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
   const response = await fetch('/api/'+path, {
@@ -117,6 +117,7 @@ async function go(name){
   page.value=name; editingId.value=''; await loadPage();
 }
 function recognizeAssetSymbol(){
+  if(assetForm.value.market==='GOLD'){assetForm.value.symbol='AU9999';assetForm.value.currency='CNY';assetForm.value.asset_type='实物黄金';return;}
   const raw=String(assetForm.value.symbol||'').trim().toUpperCase();
   if(!raw||assetForm.value.market==='CASH'||assetForm.value.market==='MANUAL')return;
   if(/^\d{6}$/.test(raw)&&assetForm.value.market==='CN'){
@@ -213,7 +214,7 @@ async function saveSourceConfig(item){
   catch(e){setMessage(errorText(e));}
 }
 async function testSourceConfig(item){
-  const samples={CN:{symbol:'SH600900',currency:'CNY'},HK:{symbol:'00700',currency:'HKD'},US:{symbol:'QQQM',currency:'USD'},CRYPTO:{symbol:'BTC',currency:'USD'},FX:{symbol:'USD',currency:'CNY'}};
+  const samples={CN:{symbol:'SH600900',currency:'CNY'},HK:{symbol:'00700',currency:'HKD'},US:{symbol:'QQQM',currency:'USD'},CRYPTO:{symbol:'BTC',currency:'USD'},GOLD:{symbol:'AU9999',currency:'CNY'},FX:{symbol:'USD',currency:'CNY'}};
   try {sourceTestResults.value={...sourceTestResults.value,[item.id]:{loading:true}};const result=await api('source-test','POST',{id:item.id,...samples[item.market]});sourceTestResults.value={...sourceTestResults.value,[item.id]:result};sourceConfigs.value=await api('source-configs');}
   catch(e){sourceTestResults.value={...sourceTestResults.value,[item.id]:{ok:false,error:errorText(e)}};}
 }
@@ -303,8 +304,8 @@ onUnmounted(()=>clearInterval(timer));
             <label>资产名称<input v-model.trim="assetForm.name" required maxlength="100"></label>
             <label>资产类别<select v-model="assetForm.asset_type"><option v-for="x in ['证券','场内ETF','场外基金','实物黄金','数字货币','国债逆回购','银行存款','现金','理财','其他资产','负债']" :key="x">{{x}}</option></select></label>
             <label>账户<input v-model.trim="assetForm.account" required maxlength="100"></label>
-            <label>估值方式<select v-model="assetForm.market" @change="assetForm.asset_type=assetForm.market==='CASH'?'现金':assetForm.market==='CRYPTO'?'数字货币':assetForm.asset_type"><option value="CN">A股行情源</option><option value="HK">港股行情源</option><option value="US">美股行情源</option><option value="CRYPTO">数字货币行情源</option><option value="CASH">现金余额</option><option value="MANUAL">手动估值</option></select></label>
-            <label>代码 / 行情代码<input v-model.trim="assetForm.symbol" @blur="recognizeAssetSymbol" :disabled="assetForm.market==='CASH'||assetForm.market==='MANUAL'" placeholder="例如 600900 / NVDA / BTC-USD / GC=F"></label>
+            <label>估值方式<select v-model="assetForm.market" @change="assetForm.asset_type=assetForm.market==='CASH'?'现金':assetForm.market==='CRYPTO'?'数字货币':assetForm.market==='GOLD'?'实物黄金':assetForm.asset_type"><option value="CN">A股行情源</option><option value="HK">港股行情源</option><option value="US">美股行情源</option><option value="CRYPTO">数字货币行情源</option><option value="GOLD">黄金现货（元/克）</option><option value="CASH">现金余额</option><option value="MANUAL">手动估值</option></select></label>
+            <p v-if="assetForm.market==='GOLD'" class="muted">黄金按 Au99.99 人民币/克估值，数量填写克数，成本填写每克成本。</p><label>代码 / 行情代码<input v-model.trim="assetForm.symbol" @blur="recognizeAssetSymbol" :disabled="assetForm.market==='CASH'||assetForm.market==='MANUAL'" placeholder="例如 600900 / NVDA / BTC-USD / GC=F"></label>
             <label>行业分类<input v-model.trim="assetForm.sector" maxlength="60" placeholder="例如 公用事业、银行、科技"></label>
             <label>币种<select v-model="assetForm.currency"><option v-for="c in ['CNY','USD','HKD','JPY','EUR','GBP','SGD']" :key="c">{{c}}</option></select></label>
             <label>持有数量 / 现金余额<input v-model="assetForm.quantity" inputmode="decimal" required></label>
@@ -443,10 +444,10 @@ onUnmounted(()=>clearInterval(timer));
 
       <template v-else-if="page==='行情中心'">
         <section class="panel"><div class="panel-heading"><h2>当前市场状态</h2><span class="muted">市场时间按各交易所当地时区展示</span></div>
-          <div class="market-clock-grid"><article v-for="x in marketClocks" :key="x.market" class="market-clock-card"><b>{{({CN:'A股',HK:'港股',US:'美股',CRYPTO:'数字货币',FX:'汇率'})[x.market]}}</b><strong :class="x.state==='regular'?'good':x.state==='weekend'?'muted':'market-state'">{{marketStateLabel(x.state)}}</strong><span>{{x.timezone}} · {{x.local_time}}</span><small>{{x.holiday_name||x.calendar_note}}</small></article></div>
+          <div class="market-clock-grid"><article v-for="x in marketClocks" :key="x.market" class="market-clock-card"><b>{{({CN:'A股',HK:'港股',US:'美股',CRYPTO:'数字货币',GOLD:'黄金',FX:'汇率'})[x.market]}}</b><strong :class="x.state==='regular'?'good':x.state==='weekend'?'muted':'market-state'">{{marketStateLabel(x.state)}}</strong><span>{{x.timezone}} · {{x.local_time}}</span><small>{{x.holiday_name||x.calendar_note}}</small></article></div>
           <p class="footnote">2026 年三地日历、2027 年港股和美股日历已预置。2027 年 A 股待上交所正式公告后补充；其他年份可在「交易日历」维护。临时休市和个股停牌仍需核验。</p>
         </section>
-        <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option><option value="CRYPTO">数字货币</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
+        <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option><option value="CRYPTO">数字货币</option><option value="GOLD">黄金</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
           <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.name||x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?x.quote.price+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
         </section>
         <section class="panel"><h2>各数据源报价对照</h2><p class="muted">同一证券可能有不同报价时间；请同时核对来源与实际报价时间，不要只看价格数值。</p><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>数据源</th><th>价格</th><th>币种</th><th>实际报价时间</th><th>获取时间</th><th>报价时段</th><th>当前市场</th><th>报价年龄</th><th>质量</th></tr></thead><tbody><tr v-for="x in sourceQuotes" :key="x.market+x.symbol+x.source_id"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source_name}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{sessionLabel(x.session)}}</td><td>{{x.market_clock?marketStateLabel(x.market_clock.state):'—'}}</td><td>{{x.age_minutes<60?x.age_minutes+' 分钟':Math.floor(x.age_minutes/60)+' 小时'}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
