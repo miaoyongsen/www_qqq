@@ -1,7 +1,7 @@
 import {decimal} from './finance.js';
 import {quoteSession} from './market-calendar.js';
 const stamp=()=>new Date().toISOString();
-const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina']);
+const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq']);
 const markets=new Set(['CN','HK','US','FX']);
 const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h.startsWith('[')||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^169\.254\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='0.0.0.0';
 export function validateSourceConfig(x){
@@ -14,6 +14,7 @@ export function validateSourceConfig(x){
  if(u.protocol!=='https:'||u.username||u.password||blockedHost(u.hostname))throw Error('仅允许公网 HTTPS 接口，不允许本机、内网或带账号密码的地址');
  if(!Number.isInteger(priority)||priority<1||priority>999)throw Error('优先级必须为 1 到 999');
  if(adapter==='alpaca'&&u.hostname!=='data.alpaca.markets')throw Error('Alpaca 数据源只能使用官方 data.alpaca.markets 域名，避免 API 密钥泄露');
+ if(adapter==='stooq'&&market!=='US')throw Error('Stooq 适配器仅支持美股');
  if(adapter==='sina'&&market!=='CN')throw Error('新浪适配器目前只支持 A 股');
  if(adapter==='frankfurter'&&market!=='FX')throw Error('Frankfurter 适配器仅支持汇率');
  if(adapter==='alpaca'&&market!=='US')throw Error('Alpaca 适配器仅支持美股');
@@ -27,7 +28,7 @@ async function get(url,headers={}){
 function make(a,price,time,source,quality=null,previousClose=null){
  const p=String(price);if(!decimal(p).gt(0))throw Error('无效价格');
  const t=new Date(time);if(!Number.isFinite(+t)||+t>Date.now()+60000)throw Error('无效行情时间');
- return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,previous_close:previousClose&&decimal(String(previousClose)).gt(0)?decimal(String(previousClose)).toFixed():null,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality:quality||quoteSession(a.market,t.toISOString())};
+ return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,previous_close:Number.isFinite(Number(previousClose))&&Number(previousClose)>0?decimal(String(previousClose)).toFixed():null,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality:quality||quoteSession(a.market,t.toISOString())};
 }
 export function symbols(a){
  const raw=String(a.symbol||'').trim().toUpperCase();
@@ -73,6 +74,14 @@ async function parse(config,a,env){
   if(!candidates.length)throw Error('Yahoo 未返回有效报价时间');const latest=candidates[0];
   return make(a,latest.price,latest.time*1000,config.name,null,m.chartPreviousClose??m.previousClose??null);
  }
+ if(adapter==='stooq'){
+  const raw=await (await get(url)).text(),lines=raw.trim().split(/\r?\n/);
+  const h=lines[0]?.split(',').map(x=>x.trim().toLowerCase()),v=lines[1]?.split(',');
+  if(!h||!v||!['symbol','date','close'].every(x=>h.includes(x)))throw Error('Stooq 未返回有效 CSV（可能限流或需要密钥）');
+  const field=k=>v[h.indexOf(k)]?.trim(),date=field('date'),price=field('close');
+  if(field('symbol')?.toUpperCase()!==symbols(a).symbol+'.US'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Number(price))||Number(price)<=0)throw Error('Stooq 无有效报价');
+  return make(a,price,date+'T00:00:00Z',config.name,'daily_reference');
+ }
  if(adapter==='alpaca'){
   if(!env.ALPACA_KEY||!env.ALPACA_SECRET)throw Error('未配置 Alpaca API Key/Secret');
   const r=await fetch(url,{signal:AbortSignal.timeout(9000),headers:{'APCA-API-KEY-ID':env.ALPACA_KEY,'APCA-API-SECRET-KEY':env.ALPACA_SECRET}});
@@ -111,7 +120,7 @@ export async function refresh(a,env){
   if(r.ok){const q=r.quote;await env.DB.prepare('INSERT INTO source_quotes(market,symbol,source_id,source_name,currency,price,quoted_at,fetched_at,quality,previous_close) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol,source_id) DO UPDATE SET source_name=excluded.source_name,currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,quality=excluded.quality,previous_close=excluded.previous_close WHERE excluded.quoted_at>=source_quotes.quoted_at').bind(q.market,q.symbol,r.config.id,r.config.name,q.currency,q.price,q.quoted_at,q.fetched_at,q.quality,q.previous_close).run()}
  }
  const valid=results.filter(r=>r.ok);
- if(!valid.length)return false;
+ if(!valid.length)throw Error(results.length?results.map(r=>r.config.name+': '+r.error).join('；'):'该市场没有启用的数据源');
  const latest=Math.max(...valid.map(r=>Date.parse(r.quote.quoted_at))),near=valid.filter(r=>latest-Date.parse(r.quote.quoted_at)<=15*60000).sort((a,b)=>a.config.priority-b.config.priority);
  const selected=near[0]||valid.sort((a,b)=>Date.parse(b.quote.quoted_at)-Date.parse(a.quote.quoted_at))[0];
  const q=selected.quote;
