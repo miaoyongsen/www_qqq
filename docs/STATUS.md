@@ -91,3 +91,16 @@
 - 资产总览和行情中心显示市场当前状态、报价所属时段、报价年龄；报价年龄按实际报价时间计算。
 - 新增 tests/market-calendar.test.js，覆盖 A 股/港股午休、美股盘前/盘中/盘后、美国夏令时、周末和报价时段识别。
 - 时段推断不等同于交易所官方开市日历；下一阶段应考虑加入可更新的交易所节假日/临时休市表，以及个股停牌/熔断状态来源。
+
+## 交易所节假日历（新增）
+- 新增 migrations/0007_market_holidays.sql：保存交易所休市/提前收市记录，初始写入 2026 年上交所、港交所、NYSE 证券市场日历。
+- 新增 migrations/0008_market_holidays_2027.sql：写入 2027 年港交所证券市场假期及 NYSE 休市/提前收市安排。
+- 2027 年上交所尚未见正式交易所休市公告，因此不把政府公共假期直接冒充交易所已确认日历；待上交所公告后在「交易日历」补充。
+- 新增「交易日历」前端页面，支持按市场维护全天休市、美国提前收市、名称和官方公告 URL；日历修改后即时影响当前市场状态和报价时间段判断。
+- Worker 的 market-clock、quotes、source-quotes、portfolio inventory 均使用 D1 节假日表；交易日历包含在 JSON 备份中。
+- NYSE 2026/2027 提前收市按官方 13:00 ET 安排录入；交易时段模型采用 Nasdaq 常规盘前/盘中/盘后时间段，不能据此推断每个券商或交易场所的扩展时段可交易性。
+- 2026 A股休市日来源：上交所年度休市安排 https://www.sse.com.cn/disclosure/dealinstruc/closed/
+- 2026 港股休市日来源：HKEX 2026 Securities Market Holiday Schedule https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2025/ce_SEHK_CT_075_2025.pdf
+- 2027 港股休市日来源：HKEX 2027 Securities Market Holiday Schedule https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/cc_SEHK_CT_077_2026.pdf
+- 美股休市/提前收市来源：NYSE Holidays & Trading Hours https://www.nyse.com/trade/hours-calendars
+- 节假日日历不包含个股停牌、熔断、临时极端天气停市等实时状态；交易所可能发布补充公告，管理员应按最新公告维护。
