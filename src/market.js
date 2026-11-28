@@ -114,6 +114,6 @@ export async function refresh(a,env){
  const latest=Math.max(...valid.map(r=>Date.parse(r.quote.quoted_at))),near=valid.filter(r=>latest-Date.parse(r.quote.quoted_at)<=15*60000).sort((a,b)=>a.config.priority-b.config.priority);
  const selected=near[0]||valid.sort((a,b)=>Date.parse(b.quote.quoted_at)-Date.parse(a.quote.quoted_at))[0];
  const q=selected.quote;
- await env.DB.prepare('INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol) DO UPDATE SET currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,source=excluded.source,quality=excluded.quality WHERE excluded.quoted_at>=quotes.quoted_at OR excluded.source<>quotes.source').bind(q.market,q.symbol,q.currency,q.price,q.quoted_at,q.fetched_at,q.source,q.quality).run();
+ await env.DB.prepare('INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol) DO UPDATE SET currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,source=excluded.source,quality=excluded.quality WHERE excluded.quoted_at>=quotes.quoted_at').bind(q.market,q.symbol,q.currency,q.price,q.quoted_at,q.fetched_at,q.source,q.quality).run();
  return true;
 }
