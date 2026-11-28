@@ -23,4 +23,8 @@ test('dividend net after tax',()=>{
 test('dividend tax cannot exceed gross',()=>{
   assert.throws(()=>validateDividend({gross_amount:'100',tax_amount:'101'}));
 });
-\ntest('opening position includes buy fee in average cost',()=>{\n  const x=validateTrade({side:'BUY',quantity:'10',price:'12',fee:'2'},'0','0');\n  assert.equal(x.nextCost,'12.2');\n});\n
+
+test('opening position includes buy fee in average cost',()=>{
+  const x=validateTrade({side:'BUY',quantity:'10',price:'12',fee:'2'},'0','0');
+  assert.equal(x.nextCost,'12.2');
+});
