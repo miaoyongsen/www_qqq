@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd /root/www_m
+PORT=8080
+HOST=127.0.0.1
+PIDFILE=.www.pid
+LOG=www.log
+exec 9>.update.lock
+flock -n 9 || { echo "已有更新任务正在运行"; exit 1; }
+echo "[1/5] 拉取最新代码"
+git pull --ff-only origin main
+echo "[2/5] 安装依赖及编译检查"
+npm install
+if node -e 'process.exit(require("./package.json").scripts?.build ? 0 : 1)'; then
+  npm run build
+else
+  node --check src/worker.js
+  node --check src/market.js
+  node --check public/app.js
+  ./node_modules/.bin/wrangler deploy --dry-run --outdir .wrangler/build-check
+fi
+echo "[3/5] 停止旧服务"
+if [[ -f "$PIDFILE" ]]; then
+  read -r pid < "$PIDFILE"
+  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+    if [[ "$(readlink -f "/proc/$pid/cwd" || true)" == "$PWD" ]] && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'wrangler.*dev'; then
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid"
+    fi
+  fi
+  rm -f "$PIDFILE"
+fi
+# 兼容之前手动 nohup 启动的进程，仅停止本目录的 wrangler dev。
+while read -r pid; do
+  [[ -n "$pid" ]] || continue
+  if [[ "$(readlink -f "/proc/$pid/cwd" 2>/dev/null || true)" == "$PWD" ]]; then
+    kill -TERM "$pid" 2>/dev/null || true
+  fi
+done < <(pgrep -f '(^|/| )wrangler(\.js)? dev( |$)' || true)
+for i in {1..15}; do
+  if ! ss -ltnH "sport = :$PORT" | grep -q .; then break; fi
+  sleep 1
+done
+if ss -ltnH "sport = :$PORT" | grep -q .; then
+  echo "端口仍被占用，拒绝误杀其他服务"; ss -ltnp "sport = :$PORT"; exit 1
+fi
+echo "[4/5] 更新本地数据库结构"
+./node_modules/.bin/wrangler d1 migrations apply DB --local
+if [[ ! -f .dev.vars ]]; then
+  (umask 077; printf 'ADMIN_TOKEN=%s\n' "$(openssl rand -hex 24)" > .dev.vars)
+  echo "已生成登录密钥，使用 cat .dev.vars 查看"
+fi
+echo "[5/5] 后台启动"
+nohup setsid ./node_modules/.bin/wrangler dev --ip "$HOST" --port "$PORT" >> "$LOG" 2>&1 < /dev/null 9>&- &
+pid=$!
+echo "$pid" > "$PIDFILE"
+for i in {1..30}; do
+  if curl -fsS --max-time 2 "http://$HOST:$PORT/" >/dev/null 2>&1; then
+    echo "启动成功：http://$HOST:$PORT"
+    echo "日志：$PWD/$LOG"
+    exit 0
+  fi
+  sleep 1
+done
+echo "启动检查失败，请查看日志"
+tail -n 40 "$LOG"
+exit 1
