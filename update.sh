@@ -44,7 +44,7 @@ if ss -ltnH "sport = :$PORT" | grep -q .; then
   echo "端口仍被占用，拒绝误杀其他服务"; ss -ltnp "sport = :$PORT"; exit 1
 fi
 echo "[4/5] 更新本地数据库结构"
-./node_modules/.bin/wrangler d1 migrations apply DB --local
+./node_modules/.bin/wrangler d1 migrations apply www-qqq --local
 if [[ ! -f .dev.vars ]]; then
   (umask 077; printf 'ADMIN_TOKEN=%s\n' "$(openssl rand -hex 24)" > .dev.vars)
   echo "已生成登录密钥，使用 cat .dev.vars 查看"
