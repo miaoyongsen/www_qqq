@@ -27,6 +27,8 @@ const accounts = ref([]);
 const sourceConfigs = ref([]);
 const sourceQuotes = ref([]);
 const marketClocks = ref([]);
+const marketHolidays = ref([]);
+const marketHolidayForm = ref({market:'CN',day:'',name:'',kind:'closed',close_time:'13:00',source_url:''});
 const sourceTestResults = ref({});
 const allocation = ref(null);
 const returnsData = ref(null);
@@ -40,7 +42,7 @@ const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''
 const settingForm = ref({year_start:''});
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
-const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','行情日志','系统设置'];
+const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','交易日历','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值'}[v]||v||'未知');
 const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',daily_reference:'每日参考汇率'}[v]||v||'未知');
@@ -86,6 +88,7 @@ async function loadPage(){
     else if(page.value==='资产快照') snapshots.value=await api('snapshots');
     else if(page.value==='行情中心') { quotes.value=await api('quotes'); sourceQuotes.value=await api('source-quotes'); sourceConfigs.value=await api('source-configs'); marketClocks.value=await api('market-clock').then(x=>x.markets); }
     else if(page.value==='数据源管理') sourceConfigs.value=await api('source-configs');
+    else if(page.value==='交易日历') marketHolidays.value=await api('market-holidays');
     else if(page.value==='行情日志') { logs.value=await api('logs'); sourceConfigs.value=await api('source-configs'); }
     else if(page.value==='交易记录') { assets.value=await api('assets'); trades.value=await api('trades'); if(!tradeForm.value.asset_id&&assets.value.length)tradeForm.value.asset_id=assets.value[0].id; }
     else if(page.value==='分红记录') { assets.value=await api('assets'); dividends.value=await api('dividends'); if(!dividendForm.value.asset_id&&assets.value.length)dividendForm.value.asset_id=assets.value[0].id; }
@@ -166,6 +169,15 @@ async function changeReturnsPeriod(){
   catch(e){setMessage(errorText(e));}
 }
 const allocationShare=(items,item)=>{if(items.some(x=>!x.complete))return 0;const total=items.reduce((s,x)=>s+(Number(x.value_cny)||0),0);return total>0?Math.max(0,Math.min(100,(Number(item.value_cny)||0)/total*100)):0};
+async function saveMarketHoliday(){
+  try {const [h,m]=marketHolidayForm.value.close_time.split(':').map(Number);const close_minute=marketHolidayForm.value.kind==='early_close'?h*60+m:null;await api('market-holidays','POST',{...marketHolidayForm.value,close_minute});marketHolidays.value=await api('market-holidays');marketHolidayForm.value={...marketHolidayForm.value,name:'',source_url:''};setMessage('交易日历已保存');}
+  catch(e){setMessage(errorText(e));}
+}
+async function deleteMarketHoliday(item){
+  if(!confirm('确定删除 '+item.market+' '+item.day+' '+item.name+' 的日历记录？'))return;
+  try {await api('market-holidays/'+item.market+'/'+item.day,'DELETE');marketHolidays.value=await api('market-holidays');setMessage('交易日历记录已删除');}
+  catch(e){setMessage(errorText(e));}
+}
 async function saveSourceConfig(item){
   try {await api('source-configs/'+item.id,'PUT',{name:item.name,url_template:item.url_template,enabled:item.enabled,priority:Number(item.priority)});sourceConfigs.value=await api('source-configs');setMessage(item.name+' 配置已保存');}
   catch(e){setMessage(errorText(e));}
@@ -388,8 +400,8 @@ onUnmounted(()=>clearInterval(timer));
 
       <template v-else-if="page==='行情中心'">
         <section class="panel"><div class="panel-heading"><h2>当前市场状态</h2><span class="muted">市场时间按各交易所当地时区展示</span></div>
-          <div class="market-clock-grid"><article v-for="x in marketClocks" :key="x.market" class="market-clock-card"><b>{{({CN:'A股',HK:'港股',US:'美股',FX:'汇率'})[x.market]}}</b><strong :class="x.state==='regular'?'good':x.state==='weekend'?'muted':'market-state'">{{marketStateLabel(x.state)}}</strong><span>{{x.timezone}} · {{x.local_time}}</span><small>{{x.calendar_note}}</small></article></div>
-          <p class="footnote">交易时段按交易所常规时段推断，不代表该日一定开市；当前未接入官方节假日、临时休市、个股停牌和特殊交易安排。</p>
+          <div class="market-clock-grid"><article v-for="x in marketClocks" :key="x.market" class="market-clock-card"><b>{{({CN:'A股',HK:'港股',US:'美股',FX:'汇率'})[x.market]}}</b><strong :class="x.state==='regular'?'good':x.state==='weekend'?'muted':'market-state'">{{marketStateLabel(x.state)}}</strong><span>{{x.timezone}} · {{x.local_time}}</span><small>{{x.holiday_name||x.calendar_note}}</small></article></div>
+          <p class="footnote">2026 年官方节假日和部分提前收市日已预置。其他年份可在「交易日历」维护；临时休市和个股停牌仍需核验。</p>
         </section>
         <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
           <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.name||x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?x.quote.price+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
@@ -419,7 +431,24 @@ onUnmounted(()=>clearInterval(timer));
         <section class="panel"><h2>数据源使用说明</h2><ul class="source-notes"><li>每个市场分别配置数据源，A股、港股、美股和汇率互不混用。</li><li>采集时会保存每个成功数据源的独立报价；优先使用报价时间更新的数据；多个来源报价时间相差不超过15分钟时，按优先级选择（数字越小越优先）。所有成功来源的报价都会单独保存。</li><li>测试接口只验证样例证券，不会写入正式持仓价格。</li><li>如果某个数据源没有返回有效报价，会记录失败原因，不会把失败当作零价格。</li></ul></section>
       </template>
 
-      <template v-else-if="page==='行情日志'">
+      <template v-else-if="page==='交易日历'">
+        <section class="panel"><h2>添加 / 更新交易日历</h2><p class="muted">用于修正常规交易时段判断。2026 年已预置上交所、港交所及 NYSE 公布的节假日/提前收市安排。请以对应交易所最新公告为准。</p>
+          <form class="form-grid" @submit.prevent="saveMarketHoliday">
+            <label>市场<select v-model="marketHolidayForm.market"><option value="CN">A股（上交所日历）</option><option value="HK">港股（港交所日历）</option><option value="US">美股（NYSE日历）</option></select></label>
+            <label>日期<input v-model="marketHolidayForm.day" type="date" required></label>
+            <label>名称<input v-model.trim="marketHolidayForm.name" maxlength="80" required placeholder="例如 春节 / Thanksgiving"></label>
+            <label>类型<select v-model="marketHolidayForm.kind"><option value="closed">全天休市</option><option value="early_close">提前收市（美股）</option></select></label>
+            <label v-if="marketHolidayForm.kind==='early_close'">提前收市时间（当地时间）<input v-model="marketHolidayForm.close_time" type="time" required></label>
+            <label class="wide">公告来源 URL<input v-model.trim="marketHolidayForm.source_url" type="url" maxlength="500" placeholder="交易所官方公告地址"></label>
+            <div class="form-actions"><button>保存交易日历</button></div>
+          </form>
+        </section>
+        <section class="panel"><div class="panel-heading"><h2>已维护的交易日历</h2><span class="muted">{{marketHolidays.length}} 条</span></div><div class="table-wrap"><table><thead><tr><th>市场</th><th>日期</th><th>名称</th><th>类型</th><th>收市时间</th><th>来源</th><th>操作</th></tr></thead><tbody>
+          <tr v-for="x in marketHolidays" :key="x.market+x.day"><td>{{({CN:'A股',HK:'港股',US:'美股'})[x.market]}}</td><td>{{x.day}}</td><td>{{x.name}}</td><td>{{x.kind==='closed'?'全天休市':'提前收市'}}</td><td>{{x.close_minute?String(Math.floor(x.close_minute/60)).padStart(2,'0')+':'+String(x.close_minute%60).padStart(2,'0'):'—'}}</td><td class="url-cell">{{x.source_url||'手动添加'}}</td><td><button class="small danger" @click="deleteMarketHoliday(x)">删除</button></td></tr>
+        </tbody></table></div></section>
+      </template>
+
+<template v-else-if="page==='行情日志'">
         <section class="panel"><h2>最近采集记录</h2><div class="table-wrap"><table><thead><tr><th>时间</th><th>市场</th><th>代码</th><th>接口</th><th>结果</th><th>详情</th></tr></thead><tbody><tr v-for="x in logs" :key="x.id"><td>{{x.created_at}}</td><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source}}</td><td :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</td><td>{{x.detail}}</td></tr></tbody></table></div></section>
       </template>
 
