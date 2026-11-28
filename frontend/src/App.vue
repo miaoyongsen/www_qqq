@@ -217,7 +217,7 @@ onUnmounted(()=>clearInterval(timer));
 
       <template v-else-if="page==='资产管理'">
         <section class="panel">
-          <h2>{{editingId?'编辑资产':'新增资产'}}</h2>
+          <h2>{{editingId?'编辑资产':'新增资产'}}</h2><p class="muted">现金账户：市场选择「现金」，账户名称请与对应证券账户保持一致，币种也必须一致。买卖及分红会自动更新该现金余额。</p>
           <form class="form-grid" @submit.prevent="saveAsset">
             <label>资产名称<input v-model.trim="assetForm.name" required maxlength="100"></label>
             <label>账户<input v-model.trim="assetForm.account" required maxlength="100"></label>
@@ -255,7 +255,7 @@ onUnmounted(()=>clearInterval(timer));
             <div class="form-actions"><button>登记交易</button></div>
           </form>
         </section>
-        <section class="panel"><h2>交易历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>日期</th><th>资产</th><th>方向</th><th>数量</th><th>成交价</th><th>手续费</th><th>已实现盈亏</th><th>现金变动</th><th>备注</th></tr></thead><tbody>
+        <section class="panel"><h2>交易历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>日期</th><th>资产</th><th>方向</th><th>数量</th><th>成交价</th><th>手续费</th><th>已实现盈亏</th><th>现金变动（证券币种）</th><th>备注</th></tr></thead><tbody>
           <tr v-for="x in trades" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.side==='BUY'?'买入':'卖出'}}</td><td>{{x.quantity}}</td><td>{{x.price}} {{x.currency}}</td><td>{{x.fee}}</td><td>{{x.realized_pnl}}</td><td>{{x.cash_change}}</td><td>{{x.note}}</td></tr>
         </tbody></table></div></section>
       </template>
