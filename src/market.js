@@ -15,7 +15,7 @@ export function validateSourceConfig(x){
  if(!Number.isInteger(priority)||priority<1||priority>999)throw Error('优先级必须为 1 到 999');
  if(adapter==='alpaca'&&u.hostname!=='data.alpaca.markets')throw Error('Alpaca 数据源只能使用官方 data.alpaca.markets 域名，避免 API 密钥泄露');
  if(adapter==='stooq'&&market!=='US')throw Error('Stooq 适配器仅支持美股');
- if(adapter==='sina'&&market!=='CN')throw Error('新浪适配器目前只支持 A 股');
+ if(adapter==='sina'&&!['CN','US'].includes(market))throw Error('新浪适配器仅支持 A 股和美股');
  if(adapter==='frankfurter'&&market!=='FX')throw Error('Frankfurter 适配器仅支持汇率');
  if(adapter==='alpaca'&&market!=='US')throw Error('Alpaca 适配器仅支持美股');
  return {id,name,market,adapter,url_template,enabled:x.enabled===false||x.enabled===0?0:1,priority};
@@ -43,6 +43,7 @@ export function symbols(a){
   tencent='hk'+s;sina='rt_hk'+s;yahoo=s.replace(/^0/,'')+'.HK';secid='116.'+s;
  }else if(a.market==='US'){
   if(!/^[A-Z0-9.=^-]{1,20}$/.test(s))throw Error('美股/数字货币/商品代码格式错误');
+  sina='gb_'+s.toLowerCase();secid='105.'+s;
  }else if(a.market==='FX'){
   if(!/^[A-Z]{3}$/.test(s))throw Error('汇率币种代码错误');
  }
@@ -50,6 +51,7 @@ export function symbols(a){
 }
 function endpoint(config,a){
  const vars=symbols(a);let out=config.url_template;
+ if(a.market==='US'&&config.adapter==='tencent')vars.symbol='us'+vars.yahoo_symbol;
  for(const [k,v] of Object.entries(vars))out=out.replaceAll('{'+k+'}',encodeURIComponent(v));
  if(/\{[a-z_]+\}/i.test(out))throw Error('接口地址包含未识别变量');
  const u=new URL(out);
@@ -57,11 +59,33 @@ function endpoint(config,a){
  if(config.adapter==='alpaca'&&u.hostname!=='data.alpaca.markets')throw Error('Alpaca 数据源只能使用官方域名');
  return u.toString();
 }
+// Sina field 3 is Beijing time; extended quote field 24 is US Eastern time.
+function easternTime(raw){
+ const m=String(raw||'').match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/);
+ if(!m)return null;
+ const target=Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0));
+ const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+ for(const hours of [4,5]){
+  const candidate=target+hours*3600000,p=Object.fromEntries(fmt.formatToParts(new Date(candidate)).map(x=>[x.type,x.value]));
+  if(Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second)===target)return candidate;
+ }
+ return null;
+}
+export function parseSinaUS(a,f,name){
+ const candidates=[];
+ const regular=String(f[3]||'').trim().match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)$/);
+ if(regular&&Number(f[1])>0)candidates.push({price:f[1],time:Date.parse(regular[1]+'T'+regular[2]+'+08:00')});
+ const extended=easternTime(f[24]);
+ if(extended!==null&&Number(f[21])>0&&['pre_market','after_hours'].includes(quoteSession('US',new Date(extended).toISOString())))candidates.push({price:f[21],time:extended});
+ const valid=candidates.filter(x=>Number.isFinite(x.time)&&x.time<=Date.now()+60000).sort((x,y)=>y.time-x.time);
+ if(!valid.length)throw Error('新浪美股没有有效价格及完整日期时间');
+ return make(a,valid[0].price,valid[0].time,name,null,f[26]);
+}
 async function parse(config,a,env){
  const url=endpoint(config,a),adapter=config.adapter;
  if(adapter==='tencent'){
   const raw=await (await get(url)).text(),m=raw.match(/="([^"]+)"/);if(!m)throw Error('腾讯接口未返回行情');
-  const f=m[1].split('~'),t=f[30];if(!/^\d{14}$/.test(t))throw Error('腾讯接口缺少实际行情时间');
+  const f=m[1].split('~'),t=f[30];if(a.market==='US'&&f[35]&&f[35]!=='USD')throw Error('腾讯美股币种不匹配');if(!/^\d{14}$/.test(t))throw Error('腾讯接口缺少实际行情时间');
   return make(a,f[3],t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8)+'T'+t.slice(8,10)+':'+t.slice(10,12)+':'+t.slice(12,14)+'+08:00',config.name,null,f[4]);
  }
  if(adapter==='eastmoney'){
@@ -94,7 +118,9 @@ async function parse(config,a,env){
  }
  if(adapter==='sina'){
   const raw=await (await get(url,{Referer:'https://finance.sina.com.cn/'})).text(),m=raw.match(/="([^"]+)"/);if(!m)throw Error('新浪接口未返回行情');
-  const f=m[1].split(',');if(f.length<32||!f[3]||!f[30]||!f[31])throw Error('新浪行情字段不完整');
+  const f=m[1].split(',');
+  if(a.market==='US')return parseSinaUS(a,f,config.name);
+  if(f.length<32||!f[3]||!f[30]||!f[31])throw Error('新浪行情字段不完整');
   return make(a,f[3],f[30]+'T'+f[31]+'+08:00',config.name,null,f[2]);
  }
  throw Error('未知行情适配器');
