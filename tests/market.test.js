@@ -28,3 +28,8 @@ test('rejects invalid priority and overlong URL',()=>{
   assert.throws(()=>validateSourceConfig({...base,priority:1000}),/优先级/);
   assert.throws(()=>validateSourceConfig({...base,url_template:'https://example.com/'+'x'.repeat(700)}),/接口地址/);
 });
+
+test('rejects IPv6 loopback and unknown placeholders',()=>{
+  assert.throws(()=>validateSourceConfig({...base,url_template:'https://[::1]/quote?symbol={symbol}'}),/公网 HTTPS/);
+  assert.throws(()=>validateSourceConfig({...base,url_template:'https://example.com/quote?symbol={unknown}'}),/不支持的变量/);
+});
