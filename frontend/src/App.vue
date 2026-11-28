@@ -25,16 +25,19 @@ const accounts = ref([]);
 const sourceConfigs = ref([]);
 const sourceQuotes = ref([]);
 const sourceTestResults = ref({});
+const allocation = ref(null);
+const returnsData = ref(null);
+const returnsPeriod = ref('ytd');
 const transferForm = ref({from_asset_id:'',to_asset_id:'',day:new Date().toISOString().slice(0,10),amount:'',fee:'0',note:''});
 const tradeForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),side:'BUY',quantity:'',price:'',fee:'0',note:''});
 const dividendForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),gross_amount:'',tax_amount:'0',note:''});
 const editingId = ref('');
-const assetForm = ref({name:'',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1'});
+const assetForm = ref({name:'',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1',sector:'未分类'});
 const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''});
 const settingForm = ref({year_start:''});
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
-const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','现金划转','收益分析','资金流水','资产快照','行情中心','数据源管理','行情日志','系统设置'];
+const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','现金划转','收益分析','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
@@ -83,6 +86,8 @@ async function loadPage(){
     else if(page.value==='分红记录') { assets.value=await api('assets'); dividends.value=await api('dividends'); if(!dividendForm.value.asset_id&&assets.value.length)dividendForm.value.asset_id=assets.value[0].id; }
     else if(page.value==='现金划转') { assets.value=await api('assets'); transfers.value=await api('cash-transfers'); }
     else if(page.value==='收益分析') performance.value=await api('performance');
+    else if(page.value==='收益率分析') returnsData.value=await api('returns?period='+returnsPeriod.value);
+    else if(page.value==='资产配置分析') allocation.value=await api('allocation');
   } catch(e){setMessage(errorText(e));}
   finally {loading.value=false;}
 }
@@ -91,12 +96,12 @@ async function go(name){
 }
 function editAsset(item){
   editingId.value=item.id;
-  assetForm.value={name:item.name,account:item.account,market:item.market,symbol:item.symbol,currency:item.currency,quantity:item.quantity,cost:item.cost,manual_price:item.manual_price||'1'};
+  assetForm.value={name:item.name,account:item.account,market:item.market,symbol:item.symbol,currency:item.currency,quantity:item.quantity,cost:item.cost,manual_price:item.manual_price||'1',sector:item.sector||'未分类'};
   window.scrollTo({top:0,behavior:'smooth'});
 }
 function clearAssetForm(){
   editingId.value='';
-  assetForm.value={name:'',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1'};
+  assetForm.value={name:'',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1',sector:'未分类'};
 }
 async function saveAsset(){
   try {
@@ -142,6 +147,11 @@ async function refreshQuotes(){
   catch(e){setMessage(errorText(e));}
   finally{loading.value=false;}
 }
+async function changeReturnsPeriod(){
+  try {returnsData.value=await api('returns?period='+returnsPeriod.value);}
+  catch(e){setMessage(errorText(e));}
+}
+const allocationShare=(items,item)=>{const total=items.reduce((s,x)=>s+(Number(x.value_cny)||0),0);return total>0?Math.max(0,Math.min(100,(Number(item.value_cny)||0)/total*100)):0};
 async function saveSourceConfig(item){
   try {await api('source-configs/'+item.id,'PUT',{name:item.name,url_template:item.url_template,enabled:item.enabled,priority:Number(item.priority)});sourceConfigs.value=await api('source-configs');setMessage(item.name+' 配置已保存');}
   catch(e){setMessage(errorText(e));}
@@ -236,6 +246,7 @@ onUnmounted(()=>clearInterval(timer));
             <label>账户<input v-model.trim="assetForm.account" required maxlength="100"></label>
             <label>市场<select v-model="assetForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option><option value="CASH">现金</option><option value="MANUAL">手动估值</option></select></label>
             <label>证券代码<input v-model.trim="assetForm.symbol" :disabled="assetForm.market==='CASH'||assetForm.market==='MANUAL'" placeholder="例如 SH600900 / NVDA"></label>
+            <label>行业分类<input v-model.trim="assetForm.sector" maxlength="60" placeholder="例如 公用事业、银行、科技"></label>
             <label>币种<select v-model="assetForm.currency"><option v-for="c in ['CNY','USD','HKD','JPY','EUR','GBP','SGD']" :key="c">{{c}}</option></select></label>
             <label>持有数量 / 现金余额<input v-model="assetForm.quantity" inputmode="decimal" required></label>
             <label>单位成本<input v-model="assetForm.cost" inputmode="decimal" required></label>
@@ -243,9 +254,28 @@ onUnmounted(()=>clearInterval(timer));
             <div class="form-actions"><button type="submit">{{editingId?'保存修改':'添加资产'}}</button><button v-if="editingId" type="button" class="secondary" @click="clearAssetForm">取消</button></div>
           </form>
         </section>
-        <section class="panel"><h2>已有资产</h2><div class="table-wrap"><table><thead><tr><th>名称</th><th>账户</th><th>市场</th><th>代码</th><th>数量</th><th>操作</th></tr></thead><tbody>
-          <tr v-for="x in assets" :key="x.id"><td>{{x.name}}</td><td>{{x.account}}</td><td>{{x.market}}</td><td>{{x.symbol||'—'}}</td><td>{{amount(x.quantity)}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
+        <section class="panel"><h2>已有资产</h2><div class="table-wrap"><table><thead><tr><th>名称</th><th>账户</th><th>市场</th><th>代码</th><th>行业</th><th>数量</th><th>操作</th></tr></thead><tbody>
+          <tr v-for="x in assets" :key="x.id"><td>{{x.name}}</td><td>{{x.account}}</td><td>{{x.market}}</td><td>{{x.symbol||'—'}}</td><td>{{x.sector||'未分类'}}</td><td>{{amount(x.quantity)}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
         </tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='资产配置分析'">
+        <template v-if="allocation">
+          <section class="panel"><h2>按市场分布</h2><div v-for="x in allocation.market" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.market,x)+'%'}"></div></div><small>{{allocationShare(allocation.market,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
+          <section class="panel"><h2>按币种分布（人民币折算）</h2><div v-for="x in allocation.currency" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.currency,x)+'%'}"></div></div><small>{{allocationShare(allocation.currency,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
+          <section class="panel"><h2>按行业分布</h2><p class="muted">行业分类在资产管理中维护；未填写的资产归入「未分类」。</p><div v-for="x in allocation.sector" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.sector,x)+'%'}"></div></div><small>{{allocationShare(allocation.sector,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
+        </template>
+      </template>
+
+      <template v-else-if="page==='收益率分析'">
+        <section class="panel"><div class="panel-heading"><h2>组合收益率</h2><select v-model="returnsPeriod" @change="changeReturnsPeriod"><option value="ytd">今年以来</option><option value="1y">近一年</option><option value="all">全部历史</option></select></div>
+          <template v-if="returnsData?.available">
+            <div class="summary-grid return-grid"><article class="summary-card"><span>Modified Dietz 收益率</span><strong>{{returnsData.modified_dietz_pct===null?'—':returnsData.modified_dietz_pct+'%'}}</strong><small>资金流加权估算，非严格日频 TWRR</small></article><article class="summary-card"><span>XIRR 资金加权年化收益率</span><strong>{{returnsData.xirr_pct===null?'—':returnsData.xirr_pct+'%'}}</strong><small>根据外部现金流日期估算年化回报</small></article><article class="summary-card"><span>区间净外部资金流</span><strong>{{amount(returnsData.external_flows)}}</strong><small>{{returnsData.flow_count}} 笔外部流水</small></article></div>
+            <div class="table-wrap"><table><tbody><tr><th>起始估值日</th><td>{{returnsData.start_day}}</td><th>结束估值日</th><td>{{returnsData.end_day}}</td></tr><tr><th>期初资产</th><td>{{amount(returnsData.beginning_value)}}</td><th>期末资产</th><td>{{amount(returnsData.ending_value)}}</td></tr></tbody></table></div>
+            <p class="footnote">{{returnsData.note}}</p>
+          </template>
+          <p v-else class="muted">{{returnsData?.reason||'正在计算收益率…'}}</p>
+        </section>
       </template>
 
       <template v-else-if="page==='账户管理'">
