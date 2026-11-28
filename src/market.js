@@ -24,10 +24,10 @@ async function get(url,headers={}){
  if(!r.ok)throw Error('HTTP '+r.status);
  return r;
 }
-function make(a,price,time,source,quality=null){
+function make(a,price,time,source,quality=null,previousClose=null){
  const p=String(price);if(!decimal(p).gt(0))throw Error('无效价格');
  const t=new Date(time);if(!Number.isFinite(+t)||+t>Date.now()+60000)throw Error('无效行情时间');
- return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality:quality||quoteSession(a.market,t.toISOString())};
+ return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,previous_close:previousClose&&decimal(String(previousClose)).gt(0)?decimal(String(previousClose)).toFixed():null,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality:quality||quoteSession(a.market,t.toISOString())};
 }
 function symbols(a){
  const s=String(a.symbol||'').toUpperCase();
@@ -60,17 +60,17 @@ async function parse(config,a,env){
  if(adapter==='tencent'){
   const raw=await (await get(url)).text(),m=raw.match(/="([^"]+)"/);if(!m)throw Error('腾讯接口未返回行情');
   const f=m[1].split('~'),t=f[30];if(!/^\d{14}$/.test(t))throw Error('腾讯接口缺少实际行情时间');
-  return make(a,f[3],t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8)+'T'+t.slice(8,10)+':'+t.slice(10,12)+':'+t.slice(12,14)+'+08:00',config.name);
+  return make(a,f[3],t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8)+'T'+t.slice(8,10)+':'+t.slice(10,12)+':'+t.slice(12,14)+'+08:00',config.name,null,f[4]);
  }
  if(adapter==='eastmoney'){
   const j=await (await get(url)).json(),d=j.data;if(!d||!Number.isInteger(d.f59)||!d.f86)throw Error('东方财富接口缺少报价精度或时间');
-  return make(a,decimal(String(d.f43)).div(decimal('10').pow(d.f59)).toFixed(),d.f86*1000,config.name);
+  return make(a,decimal(String(d.f43)).div(decimal('10').pow(d.f59)).toFixed(),d.f86*1000,config.name,null,d.f60?decimal(String(d.f60)).div(decimal('10').pow(d.f59)).toFixed():null);
  }
  if(adapter==='yahoo'){
   const j=await (await get(url)).json(),m=j.chart?.result?.[0]?.meta;if(!m||m.currency!==a.currency)throw Error('Yahoo 币种不匹配或无行情');
   const candidates=[['regularMarketPrice','regularMarketTime'],['preMarketPrice','preMarketTime'],['postMarketPrice','postMarketTime']].map(([priceKey,timeKey])=>({price:m[priceKey],time:m[timeKey]})).filter(x=>Number(x.price)>0&&Number(x.time)>0).sort((x,y)=>Number(y.time)-Number(x.time));
   if(!candidates.length)throw Error('Yahoo 未返回有效报价时间');const latest=candidates[0];
-  return make(a,latest.price,latest.time*1000,config.name);
+  return make(a,latest.price,latest.time*1000,config.name,null,m.chartPreviousClose??m.previousClose??null);
  }
  if(adapter==='alpaca'){
   if(!env.ALPACA_KEY||!env.ALPACA_SECRET)throw Error('未配置 Alpaca API Key/Secret');
@@ -85,7 +85,7 @@ async function parse(config,a,env){
  if(adapter==='sina'){
   const raw=await (await get(url,{Referer:'https://finance.sina.com.cn/'})).text(),m=raw.match(/="([^"]+)"/);if(!m)throw Error('新浪接口未返回行情');
   const f=m[1].split(',');if(f.length<32||!f[3]||!f[30]||!f[31])throw Error('新浪行情字段不完整');
-  return make(a,f[3],f[30]+'T'+f[31]+'+08:00',config.name);
+  return make(a,f[3],f[30]+'T'+f[31]+'+08:00',config.name,null,f[2]);
  }
  throw Error('未知行情适配器');
 }
@@ -107,13 +107,13 @@ export async function refresh(a,env){
  const results=await Promise.all(configs.map(async c=>({config:c,...await testSource(c,a,env)})));
  for(const r of results){
   await env.DB.prepare('INSERT INTO market_logs(market,symbol,source,ok,detail,created_at) VALUES(?,?,?,?,?,?)').bind(a.market,a.symbol,r.config.id,+r.ok,r.ok?'报价 '+r.quote.quoted_at:r.error,stamp()).run();
-  if(r.ok){const q=r.quote;await env.DB.prepare('INSERT INTO source_quotes(market,symbol,source_id,source_name,currency,price,quoted_at,fetched_at,quality) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol,source_id) DO UPDATE SET source_name=excluded.source_name,currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,quality=excluded.quality WHERE excluded.quoted_at>=source_quotes.quoted_at').bind(q.market,q.symbol,r.config.id,r.config.name,q.currency,q.price,q.quoted_at,q.fetched_at,q.quality).run()}
+  if(r.ok){const q=r.quote;await env.DB.prepare('INSERT INTO source_quotes(market,symbol,source_id,source_name,currency,price,quoted_at,fetched_at,quality,previous_close) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol,source_id) DO UPDATE SET source_name=excluded.source_name,currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,quality=excluded.quality,previous_close=excluded.previous_close WHERE excluded.quoted_at>=source_quotes.quoted_at').bind(q.market,q.symbol,r.config.id,r.config.name,q.currency,q.price,q.quoted_at,q.fetched_at,q.quality,q.previous_close).run()}
  }
  const valid=results.filter(r=>r.ok);
  if(!valid.length)return false;
  const latest=Math.max(...valid.map(r=>Date.parse(r.quote.quoted_at))),near=valid.filter(r=>latest-Date.parse(r.quote.quoted_at)<=15*60000).sort((a,b)=>a.config.priority-b.config.priority);
  const selected=near[0]||valid.sort((a,b)=>Date.parse(b.quote.quoted_at)-Date.parse(a.quote.quoted_at))[0];
  const q=selected.quote;
- await env.DB.prepare('INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol) DO UPDATE SET currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,source=excluded.source,quality=excluded.quality WHERE excluded.quoted_at>=quotes.quoted_at').bind(q.market,q.symbol,q.currency,q.price,q.quoted_at,q.fetched_at,q.source,q.quality).run();
+ await env.DB.prepare('INSERT INTO quotes(market,symbol,currency,price,quoted_at,fetched_at,source,quality,previous_close) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol) DO UPDATE SET currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,source=excluded.source,quality=excluded.quality,previous_close=excluded.previous_close WHERE excluded.quoted_at>=quotes.quoted_at').bind(q.market,q.symbol,q.currency,q.price,q.quoted_at,q.fetched_at,q.source,q.quality,q.previous_close).run();
  return true;
 }
