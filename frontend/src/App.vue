@@ -401,7 +401,7 @@ onUnmounted(()=>clearInterval(timer));
       <template v-else-if="page==='行情中心'">
         <section class="panel"><div class="panel-heading"><h2>当前市场状态</h2><span class="muted">市场时间按各交易所当地时区展示</span></div>
           <div class="market-clock-grid"><article v-for="x in marketClocks" :key="x.market" class="market-clock-card"><b>{{({CN:'A股',HK:'港股',US:'美股',FX:'汇率'})[x.market]}}</b><strong :class="x.state==='regular'?'good':x.state==='weekend'?'muted':'market-state'">{{marketStateLabel(x.state)}}</strong><span>{{x.timezone}} · {{x.local_time}}</span><small>{{x.holiday_name||x.calendar_note}}</small></article></div>
-          <p class="footnote">2026 年官方节假日和部分提前收市日已预置。其他年份可在「交易日历」维护；临时休市和个股停牌仍需核验。</p>
+          <p class="footnote">2026 年三地日历、2027 年港股和美股日历已预置。2027 年 A 股待上交所正式公告后补充；其他年份可在「交易日历」维护。临时休市和个股停牌仍需核验。</p>
         </section>
         <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
           <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.name||x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?x.quote.price+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
@@ -432,7 +432,7 @@ onUnmounted(()=>clearInterval(timer));
       </template>
 
       <template v-else-if="page==='交易日历'">
-        <section class="panel"><h2>添加 / 更新交易日历</h2><p class="muted">用于修正常规交易时段判断。2026 年已预置上交所、港交所及 NYSE 公布的节假日/提前收市安排。请以对应交易所最新公告为准。</p>
+        <section class="panel"><h2>添加 / 更新交易日历</h2><p class="muted">用于修正常规交易时段判断。2026 年已预置上交所、港交所及 NYSE 公布的节假日/提前收市安排；2027 年已预置港交所和 NYSE 公布的安排。上交所 2027 年日历尚未确认，需待官方公告后补充。请以对应交易所最新公告为准。</p>
           <form class="form-grid" @submit.prevent="saveMarketHoliday">
             <label>市场<select v-model="marketHolidayForm.market" @change="marketHolidayForm.kind='closed'"><option value="CN">A股（上交所日历）</option><option value="HK">港股（港交所日历）</option><option value="US">美股（NYSE日历）</option></select></label>
             <label>日期<input v-model="marketHolidayForm.day" type="date" required></label>
