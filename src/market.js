@@ -1,7 +1,7 @@
 import {decimal} from './finance.js';
 import {quoteSession} from './market-calendar.js';
 const stamp=()=>new Date().toISOString();
-const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken','coinpaprika','coingecko']);
+const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken','coinpaprika','coingecko','binance_public']);
 const markets=new Set(['CN','HK','US','FX','CRYPTO']);
 const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h.startsWith('[')||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^169\.254\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='0.0.0.0';
 export function validateSourceConfig(x){
@@ -14,7 +14,7 @@ export function validateSourceConfig(x){
  if(u.protocol!=='https:'||u.username||u.password||blockedHost(u.hostname))throw Error('仅允许公网 HTTPS 接口，不允许本机、内网或带账号密码的地址');
  if(!Number.isInteger(priority)||priority<1||priority>999)throw Error('优先级必须为 1 到 999');
  if(adapter==='alpaca'&&u.hostname!=='data.alpaca.markets')throw Error('Alpaca 数据源只能使用官方 data.alpaca.markets 域名，避免 API 密钥泄露');
- if(['coinbase','kraken','coinpaprika','coingecko'].includes(adapter)&&market!=='CRYPTO')throw Error('数字货币适配器仅支持数字货币');
+ if(['coinbase','kraken','coinpaprika','coingecko','binance_public'].includes(adapter)&&market!=='CRYPTO')throw Error('数字货币适配器仅支持数字货币');
  if(adapter==='stooq'&&market!=='US')throw Error('Stooq 适配器仅支持美股');
  if(adapter==='sina'&&!['CN','US'].includes(market))throw Error('新浪适配器仅支持 A 股和美股');
  if(adapter==='frankfurter'&&market!=='FX')throw Error('Frankfurter 适配器仅支持汇率');
@@ -94,6 +94,12 @@ async function parse(config,a,env){
   const q=j[id];if(!q?.last_updated_at)throw Error('CoinGecko 缺少报价时间');return make(a,q.usd,q.last_updated_at*1000,config.name,'continuous');
  }
  const url=endpoint(config,a);
+ if(adapter==='binance_public'){
+ const j=await (await get(url)).json();
+ if(j.symbol!==symbols(a).symbol+'USDT'||!Number.isFinite(j.closeTime)||j.closeTime<=0)throw Error('Binance 交易对或统计时间无效');
+ if(Date.now()-j.closeTime>3600000)throw Error('Binance 报价统计时间超过1小时，请检查缓存及服务器时间');
+ return make(a,j.lastPrice,j.closeTime,config.name,'usdt_usd_estimate');
+ }
  if(adapter==='coinbase'){
  const j=await (await get(url)).json();
  return make(a,j.price,j.time,config.name,'continuous');
