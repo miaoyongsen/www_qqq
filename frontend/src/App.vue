@@ -109,10 +109,10 @@ async function go(name){
 function recognizeAssetSymbol(){
   const raw=String(assetForm.value.symbol||'').trim().toUpperCase();
   if(!raw||assetForm.value.market==='CASH'||assetForm.value.market==='MANUAL')return;
-  if(/^\\d{6}$/.test(raw)&&assetForm.value.market==='CN'){
+  if(/^\d{6}$/.test(raw)&&assetForm.value.market==='CN'){
     assetForm.value.symbol=(raw.startsWith('6')?'SH':raw.startsWith('4')||raw.startsWith('8')?'BJ':'SZ')+raw;
     assetForm.value.currency='CNY';
-  }else if(/^\\d{1,5}$/.test(raw)&&assetForm.value.market==='HK'){
+  }else if(/^\d{1,5}$/.test(raw)&&assetForm.value.market==='HK'){
     assetForm.value.symbol=raw.padStart(5,'0');assetForm.value.currency='HKD';
   }else if(assetForm.value.market==='US'){
     assetForm.value.symbol=raw;
