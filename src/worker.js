@@ -31,27 +31,63 @@ if(p==='/api/trades'&&m==='POST'){
  if(!a)throw Error('找不到对应资产');
  if(!['CN','HK','US'].includes(a.market))throw Error('现金或手动估值资产暂不支持证券交易录入');
  const t=validateTrade(x,a.quantity,a.cost),id=crypto.randomUUID(),created=new Date().toISOString(),dayValue=String(x.day||'');
- if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('交易日期无效');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('交易日期无效');
+ const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency=?",a.account,a.currency);
+ if(cashRows.length!==1)throw Error(cashRows.length?'同一账户和币种存在多个现金资产，请先整理':'请先在同一账户创建对应币种的现金资产');
+ const cash=cashRows[0],gross=decimal(t.quantity).times(decimal(t.price)),fee=decimal(t.fee);
+ const cashChange=t.side==='BUY'?gross.plus(fee).negated():gross.minus(fee);
+ const nextCash=decimal(cash.quantity).plus(cashChange);
+ if(nextCash.lt(0))throw Error('现金余额不足，交易未登记');
+ const cashVersion=Number(cash.version||0),assetVersion=Number(a.version||0);
  const note=String(x.note||'').slice(0,200);
- const batch=await env.DB.batch([
-  env.DB.prepare('UPDATE assets SET quantity=?,cost=? WHERE id=? AND quantity=? AND cost=?').bind(t.nextQuantity,t.nextCost,a.id,a.quantity,a.cost),
-  env.DB.prepare("INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM assets WHERE id=? AND quantity=? AND cost=?)").bind(id,a.id,dayValue,t.side,t.quantity,t.price,t.fee,t.realized,note,created,a.id,t.nextQuantity,t.nextCost)
+ await env.DB.batch([
+  env.DB.prepare('UPDATE assets SET quantity=?,cost=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND cost=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=? AND quantity=?)').bind(t.nextQuantity,t.nextCost,a.id,assetVersion,a.quantity,a.cost,cash.id,cashVersion,cash.quantity),
+  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(nextCash.toFixed(),cash.id,cashVersion,cash.quantity,a.id,assetVersion+1),
+  env.DB.prepare('INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at,cash_asset_id,cash_change,asset_version_after,cash_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,t.side,t.quantity,t.price,t.fee,t.realized,note,created,cash.id,cashChange.toFixed(),assetVersion+1,cashVersion+1)
  ]);
- if(!batch[1]?.meta?.changes)throw Error('持仓已被其他操作修改，请刷新后重试');
- return json({id,quantity:t.nextQuantity,average_cost:t.nextCost,realized_pnl:t.realized},201);
+ return json({id,quantity:t.nextQuantity,average_cost:t.nextCost,realized_pnl:t.realized,cash_balance:nextCash.toFixed(),cash_change:cashChange.toFixed()},201);
 }
-if(p==='/api/dividends'&&m==='GET')return json(await rows(env.DB,'SELECT d.*,a.name asset_name,a.symbol FROM dividends d JOIN assets a ON a.id=d.asset_id ORDER BY d.day DESC,d.created_at DESC LIMIT 2000'));
+if(p==='/api/trades'&&m==='GET')return json(await rows(env.DB,'SELECT t.*,a.name asset_name,a.symbol,a.currency,ca.name cash_asset_name FROM trades t JOIN assets a ON a.id=t.asset_id LEFT JOIN assets ca ON ca.id=t.cash_asset_id ORDER BY t.day DESC,t.created_at DESC LIMIT 2000'));
+if(p==='/api/dividends'&&m==='GET')return json(await rows(env.DB,'SELECT d.*,a.name asset_name,a.symbol,ca.name cash_asset_name FROM dividends d JOIN assets a ON a.id=d.asset_id LEFT JOIN assets ca ON ca.id=d.cash_asset_id ORDER BY d.day DESC,d.created_at DESC LIMIT 2000'));
 if(p==='/api/dividends'&&m==='POST'){
  const x=await req.json(),a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.asset_id||'')).first();
  if(!a)throw Error('找不到对应资产');
+ if(!['CN','HK','US'].includes(a.market))throw Error('只有证券资产可以登记分红');
  const d=validateDividend(x),dayValue=String(x.day||'');
- if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('分红到账日期无效');
- const id=crypto.randomUUID();
- await env.DB.prepare('INSERT INTO dividends(id,asset_id,day,currency,gross_amount,tax_amount,net_amount,note,created_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,a.currency,d.gross,d.tax,d.net,String(x.note||'').slice(0,200),new Date().toISOString()).run();
- return json({id,...d},201);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('分红到账日期无效');
+ const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency=?",a.account,a.currency);
+ if(cashRows.length!==1)throw Error(cashRows.length?'同一账户和币种存在多个现金资产，请先整理':'请先在同一账户创建对应币种的现金资产');
+ const cash=cashRows[0],nextCash=decimal(cash.quantity).plus(d.net),cashVersion=Number(cash.version||0),assetVersion=Number(a.version||0),id=crypto.randomUUID();
+ await env.DB.batch([
+  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(nextCash.toFixed(),cash.id,cashVersion,cash.quantity,a.id,assetVersion),
+  env.DB.prepare('INSERT INTO dividends(id,asset_id,day,currency,gross_amount,tax_amount,net_amount,note,created_at,cash_asset_id,asset_version_after,cash_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,a.currency,d.gross,d.tax,d.net,String(x.note||'').slice(0,200),new Date().toISOString(),cash.id,assetVersion,cashVersion+1)
+ ]);
+ return json({id,...d,cash_balance:nextCash.toFixed()},201);
+}
+if(p==='/api/cash-transfers'&&m==='GET')return json(await rows(env.DB,'SELECT t.*,f.name from_name,to_a.name to_name FROM cash_transfers t JOIN assets f ON f.id=t.from_asset_id JOIN assets to_a ON to_a.id=t.to_asset_id ORDER BY t.day DESC,t.created_at DESC LIMIT 2000'));
+if(p==='/api/cash-transfers'&&m==='POST'){
+ const x=await req.json(),from=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.from_asset_id||'')).first(),to=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.to_asset_id||'')).first();
+ if(!from||!to||from.id===to.id)throw Error('请选择两个不同的现金账户');
+ if(from.market!=='CASH'||to.market!=='CASH'||from.currency!==to.currency)throw Error('仅支持相同币种的现金账户之间划转');
+ const amount=decimal(String(x.amount)),fee=decimal(String(x.fee??'0')),nextFrom=decimal(from.quantity).minus(amount).minus(fee),nextTo=decimal(to.quantity).plus(amount),dayValue=String(x.day||'');
+ if(amount.lte(0)||fee.lt(0)||nextFrom.lt(0))throw Error('划转金额必须大于0、手续费不能为负且转出余额充足');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('划转日期无效');
+ const fv=Number(from.version||0),tv=Number(to.version||0),id=crypto.randomUUID();
+ await env.DB.batch([
+  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=? AND quantity=?)').bind(nextFrom.toFixed(),from.id,fv,from.quantity,to.id,tv,to.quantity),
+  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(nextTo.toFixed(),to.id,tv,to.quantity,from.id,fv+1),
+  env.DB.prepare('INSERT INTO cash_transfers(id,day,from_asset_id,to_asset_id,currency,amount,fee,note,created_at,from_version_after,to_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,dayValue,from.id,to.id,from.currency,amount.toFixed(),fee.toFixed(),String(x.note||'').slice(0,200),new Date().toISOString(),fv+1,tv+1)
+ ]);
+ return json({id,from_balance:nextFrom.toFixed(),to_balance:nextTo.toFixed()},201);
+}
+if(p==='/api/performance'&&m==='GET'){
+ const realized=await rows(env.DB,'SELECT a.currency,SUM(CAST(t.realized_pnl AS REAL)) amount,COUNT(*) count FROM trades t JOIN assets a ON a.id=t.asset_id WHERE t.side=\'SELL\' GROUP BY a.currency');
+ const divs=await rows(env.DB,'SELECT currency,SUM(CAST(gross_amount AS REAL)) gross,SUM(CAST(tax_amount AS REAL)) tax,SUM(CAST(net_amount AS REAL)) net,COUNT(*) count FROM dividends GROUP BY currency');
+ const monthly=await rows(env.DB,"SELECT substr(day,1,7) month,currency,SUM(CAST(net_amount AS REAL)) net FROM dividends GROUP BY substr(day,1,7),currency ORDER BY month DESC LIMIT 120");
+ return json({realized,dividends:divs,monthly_dividends:monthly});
 }
 if(p==='/api/flows'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM flows ORDER BY day DESC'));
 if(p==='/api/flows'&&m==='POST'){const x=await req.json();if(!/^\d{4}-\d{2}-\d{2}$/.test(x.day))throw Error('无效日期');await env.DB.prepare('INSERT INTO flows VALUES(?,?,?,?)').bind(crypto.randomUUID(),x.day,decimal(x.amount).toFixed(),String(x.note||'').slice(0,200)).run();return json({ok:true})}
 if(p==='/api/settings'&&m==='POST'){const x=await req.json();await env.DB.prepare("INSERT INTO settings VALUES('year_start',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(decimal(x.year_start).toFixed()).run();return json({ok:true})}
-if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','snapshots','flows','trades','dividends','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
+if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','snapshots','flows','trades','dividends','cash_transfers','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
 return json({error:'不存在'},404)}catch(e){return json({error:String(e.message).slice(0,250)},400)}},async scheduled(event,env,ctx){ctx.waitUntil((async()=>{await update(env);if(event.cron==='50 15 * * *')await snapshot(env);await env.DB.prepare('DELETE FROM market_logs WHERE id NOT IN (SELECT id FROM market_logs ORDER BY id DESC LIMIT 2000)').run()})())}};
