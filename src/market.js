@@ -2,7 +2,7 @@ import {decimal} from './finance.js';
 import {quoteSession} from './market-calendar.js';
 const stamp=()=>new Date().toISOString();
 const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken','coinpaprika','coingecko','binance_public','okx_public']);
-const markets=new Set(['CN','HK','US','FX','CRYPTO']);
+const markets=new Set(['CN','HK','US','FX','CRYPTO','GOLD']);
 const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h.startsWith('[')||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^169\.254\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='0.0.0.0';
 export function validateSourceConfig(x){
  const id=String(x.id||'').trim(),name=String(x.name||'').trim(),market=String(x.market||''),adapter=String(x.adapter||''),url_template=String(x.url_template||'').trim(),priority=Number(x.priority);
@@ -45,6 +45,8 @@ export function symbols(a){
  }else if(a.market==='US'){
   if(!/^[A-Z0-9.=^-]{1,20}$/.test(s))throw Error('美股/数字货币/商品代码格式错误');
   sina='gb_'+s.toLowerCase();secid='105.'+s;
+ }else if(a.market==='GOLD'){
+ if(s!=='AU9999')throw Error('黄金仅支持 AU9999 现货基准');secid='118.AU9999';
  }else if(a.market==='CRYPTO'){
   if(!/^[A-Z0-9]{2,12}$/.test(s))throw Error('数字货币代码错误');
  }else if(a.market==='FX'){
@@ -124,7 +126,7 @@ async function parse(config,a,env){
   return make(a,f[3],t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8)+'T'+t.slice(8,10)+':'+t.slice(10,12)+':'+t.slice(12,14)+'+08:00',config.name,null,f[4]);
  }
  if(adapter==='eastmoney'){
-  const j=await (await get(url)).json(),d=j.data;if(!d||!Number.isInteger(d.f59)||!d.f86)throw Error('东方财富接口缺少报价精度或时间');
+  const j=await (await get(url)).json(),d=j.data;if(a.market==='GOLD'&&String(d?.f57||'').toUpperCase()!=='AU9999')throw Error('黄金品种不匹配');if(!d||!Number.isInteger(d.f59)||!d.f86)throw Error('东方财富接口缺少报价精度或时间');
   return make(a,decimal(String(d.f43)).div(decimal('10').pow(d.f59)).toFixed(),d.f86*1000,config.name,null,d.f60?decimal(String(d.f60)).div(decimal('10').pow(d.f59)).toFixed():null);
  }
  if(adapter==='yahoo'){
