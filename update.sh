@@ -2,7 +2,8 @@
 set -Eeuo pipefail
 cd /root/www_m
 PORT=8080
-HOST=127.0.0.1
+HOST=0.0.0.0
+CHECK_HOST=127.0.0.1
 PIDFILE=.www.pid
 LOG=www.log
 exec 9>.update.lock
@@ -59,8 +60,8 @@ nohup setsid ./node_modules/.bin/wrangler dev --ip "$HOST" --port "$PORT" >> "$L
 pid=$!
 echo "$pid" > "$PIDFILE"
 for i in {1..30}; do
-  if curl -fsS --max-time 2 "http://$HOST:$PORT/" >/dev/null 2>&1; then
-    echo "启动成功：http://$HOST:$PORT"
+  if curl -fsS --max-time 2 "http://$CHECK_HOST:$PORT/" >/dev/null 2>&1; then
+    echo "启动成功：监听 $HOST:$PORT；本机检查 http://$CHECK_HOST:$PORT"
     echo "日志：$PWD/$LOG"
     exit 0
   fi
