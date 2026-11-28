@@ -29,3 +29,21 @@ export function validateDividend(input) {
   if(gross.lte(0)||tax.lt(0)||tax.gt(gross)) throw Error('分红金额必须大于0，税费不能超过税前分红');
   return {gross:gross.toFixed(),tax:tax.toFixed(),net:gross.minus(tax).toFixed()};
 }
+
+export function cashForTrade(quantity, price, fee, side, balance) {
+  const q=decimal(String(quantity)),p=decimal(String(price)),f=decimal(String(fee)),b=decimal(String(balance));
+  if(q.lte(0)||p.lte(0)||f.lt(0)||!['BUY','SELL'].includes(side)) throw Error('交易现金参数无效');
+  const gross=q.times(p),change=side==='BUY'?gross.plus(f).negated():gross.minus(f),next=b.plus(change);
+  if(next.lt(0)) throw Error('现金余额不足');
+  return {change:change.toFixed(),balance:next.toFixed()};
+}
+export function cashForDividend(netAmount, balance) {
+  const net=decimal(String(netAmount)),b=decimal(String(balance));
+  if(net.lt(0)) throw Error('分红净额不能为负');
+  return {change:net.toFixed(),balance:b.plus(net).toFixed()};
+}
+export function cashTransfer(amount, fee, fromBalance, toBalance) {
+  const a=decimal(String(amount)),f=decimal(String(fee)),from=decimal(String(fromBalance)),to=decimal(String(toBalance));
+  if(a.lte(0)||f.lt(0)||from.lt(a.plus(f))) throw Error('划转金额无效或转出余额不足');
+  return {from:from.minus(a).minus(f).toFixed(),to:to.plus(a).toFixed()};
+}
