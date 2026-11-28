@@ -8,7 +8,7 @@ class MigrationTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.db.execute("PRAGMA foreign_keys=ON")
-        for name in ("0001.sql", "0002_ledger.sql", "0003_cash_accounts.sql", "0004_market_sources.sql", "0005_asset_sectors.sql", "0006_dividend_events.sql", "0007_market_holidays.sql", "0008_market_holidays_2027.sql", "0009_asset_types.sql"):
+        for name in ("0001.sql", "0002_ledger.sql", "0003_cash_accounts.sql", "0004_market_sources.sql", "0005_asset_sectors.sql", "0006_dividend_events.sql", "0007_market_holidays.sql", "0008_market_holidays_2027.sql", "0009_asset_types.sql", "0010_previous_close.sql"):
             self.db.executescript((ROOT / "migrations" / name).read_text(encoding="utf-8"))
         self.db.execute(
             "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,version) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -30,7 +30,8 @@ class MigrationTests(unittest.TestCase):
         self.assertIn("version", columns)
         self.assertIn("asset_type", columns)
         self.assertIn("sector", columns)
-        self.assertIn("asset_type", columns)
+        quote_columns = {r[1] for r in self.db.execute("PRAGMA table_info(quotes)")}
+        self.assertIn("previous_close", quote_columns)
         sources = {r[0] for r in self.db.execute("SELECT id FROM market_source_configs")}
         self.assertIn("sina_cn", sources)
         self.assertIn("tencent_cn", sources)
