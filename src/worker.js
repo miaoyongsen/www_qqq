@@ -1,6 +1,6 @@
 import {decimal,value,total,money,pnl} from './finance.js';
 import {validateTrade,validateDividend,cashForTrade,cashForDividend,cashTransfer} from './ledger.js';
-import {probe,refresh} from './market.js';
+import {probe,refresh,sourceConfigs,validateSourceConfig,testSource} from './market.js';
 const json=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}});
 const day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
 const rows=async(db,sql,...args)=>(await db.prepare(sql).bind(...args).all()).results;
@@ -24,6 +24,22 @@ if(p==='/api/accounts'&&m==='GET'){
 if(p==='/api/assets'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM assets'));
 if(p==='/api/assets'&&m==='POST'){const x=asset(await req.json()),id=crypto.randomUUID();await env.DB.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?,?)').bind(id,x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price).run();return json({id},201)}
 if(p.startsWith('/api/assets/')&&(m==='PUT'||m==='DELETE')){const id=p.split('/').pop();if(m==='DELETE'){const used=await env.DB.prepare('SELECT (SELECT COUNT(*) FROM trades WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM dividends WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM cash_transfers WHERE from_asset_id=? OR to_asset_id=?) AS n').bind(id,id,id,id,id,id).first();if(Number(used?.n||0)>0)throw Error('该资产已有交易或分红历史，不能删除；请保留资产档案');await env.DB.prepare('DELETE FROM assets WHERE id=?').bind(id).run()}else{const x=asset(await req.json()),old=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(id).first();if(!old)throw Error('资产不存在');const used=await env.DB.prepare('SELECT (SELECT COUNT(*) FROM trades WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM dividends WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM cash_transfers WHERE from_asset_id=? OR to_asset_id=?) AS n').bind(id,id,id,id,id,id).first();if(Number(used?.n||0)>0&&(x.quantity!==old.quantity||x.cost!==old.cost||x.market!==old.market||x.currency!==old.currency||x.account!==old.account||x.symbol!==old.symbol||x.manual_price!==old.manual_price))throw Error('该资产已有账本记录，不能直接修改持仓、账户或币种；请使用交易或划转记录');await env.DB.prepare('UPDATE assets SET name=?,market=?,symbol=?,currency=?,quantity=?,cost=?,account=?,manual_price=?,version=version+1 WHERE id=? AND version=?').bind(x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,id,old.version||0).run()}return json({ok:true})}
+if(p==='/api/source-configs'&&m==='GET')return json(await sourceConfigs(env.DB));
+if(p.startsWith('/api/source-configs/')&&m==='PUT'){
+ const id=p.split('/').pop(),old=await env.DB.prepare('SELECT * FROM market_source_configs WHERE id=?').bind(id).first();if(!old)throw Error('数据源不存在');
+ const x=validateSourceConfig({...old,...await req.json(),id,market:old.market,adapter:old.adapter});
+ await env.DB.prepare('UPDATE market_source_configs SET name=?,url_template=?,enabled=?,priority=?,updated_at=? WHERE id=?').bind(x.name,x.url_template,x.enabled,x.priority,new Date().toISOString(),id).run();
+ return json({ok:true});
+}
+if(p==='/api/source-test'&&m==='POST'){
+ const x=await req.json(),config=await env.DB.prepare('SELECT * FROM market_source_configs WHERE id=?').bind(String(x.id||'')).first();if(!config)throw Error('数据源不存在');
+ const a={market:config.market,symbol:String(x.symbol||''),currency:String(x.currency||({CN:'CNY',HK:'HKD',US:'USD',FX:'CNY'}[config.market]||''))};
+ if(config.market==='FX')a.symbol=String(x.symbol||'USD');
+ const result=await testSource(config,a,env);
+ await env.DB.prepare('INSERT INTO market_logs(market,symbol,source,ok,detail,created_at) VALUES(?,?,?,?,?,?)').bind(config.market,a.symbol,config.id,+result.ok,result.ok?'报价 '+result.quote.quoted_at:result.error,new Date().toISOString()).run();
+ return json(result);
+}
+if(p==='/api/source-quotes'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM source_quotes ORDER BY market,symbol,source_id'));
 if(p==='/api/refresh'&&m==='POST')return json(await update(env));
 if(p==='/api/probe'&&m==='POST'){const x=await req.json();const a=asset({...x,name:'probe',quantity:'1',cost:'0'});return json(await probe(a,env))}
 if(p==='/api/quotes'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM quotes ORDER BY market,symbol'));
