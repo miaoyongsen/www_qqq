@@ -114,7 +114,7 @@ if(p==='/api/returns'&&m==='GET'){
  if(period==='ytd')target.setUTCMonth(0,1);else if(period==='1y')target.setUTCDate(target.getUTCDate()-365);else if(period!=='all')throw Error('不支持的收益周期');
  const targetDay=target.toISOString().slice(0,10),snaps=await rows(env.DB,'SELECT day,total FROM snapshots WHERE day<=? ORDER BY day',today);
  if(!snaps.length)return json({available:false,reason:'尚无资产快照，暂时无法计算收益率'});
- let start=snaps.filter(x=>x.day<=targetDay).at(-1)||snaps[0];
+ let start=period==='all'?snaps[0]:(snaps.filter(x=>x.day<=targetDay).at(-1)||snaps[0]);
  const current=await inventory(env);if(!current.complete)return json({available:false,reason:'当前行情或汇率不完整，无法计算收益率'});
  if(today<=start.day)return json({available:false,reason:'所选周期内至少需要两个不同日期的估值'});
  const flows=await rows(env.DB,'SELECT day,amount,note FROM flows WHERE day>? AND day<=? ORDER BY day',start.day,today);
