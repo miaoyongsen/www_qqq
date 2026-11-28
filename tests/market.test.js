@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateSourceConfig} from '../src/market.js';
+
+const base={id:'sina_cn',name:'新浪财经',market:'CN',adapter:'sina',url_template:'https://hq.sinajs.cn/list={sina_symbol}',enabled:1,priority:40};
+
+test('accepts configured HTTPS market source with symbol template',()=>{
+  const x=validateSourceConfig(base);
+  assert.equal(x.id,'sina_cn');
+  assert.equal(x.enabled,1);
+  assert.equal(x.priority,40);
+});
+
+test('rejects non-HTTPS endpoints',()=>{
+  assert.throws(()=>validateSourceConfig({...base,url_template:'http://example.com/{symbol}'}),/HTTPS/);
+});
+
+test('rejects localhost and private network endpoints',()=>{
+  assert.throws(()=>validateSourceConfig({...base,url_template:'https://127.0.0.1/quote?symbol={symbol}'}),/公网 HTTPS/);
+  assert.throws(()=>validateSourceConfig({...base,url_template:'https://192.168.1.10/quote?symbol={symbol}'}),/公网 HTTPS/);
+});
+
+test('rejects unsupported adapter-market combinations',()=>{
+  assert.throws(()=>validateSourceConfig({...base,market:'US'}),/新浪适配器/);
+});
+
+test('rejects invalid priority and overlong URL',()=>{
+  assert.throws(()=>validateSourceConfig({...base,priority:1000}),/优先级/);
+  assert.throws(()=>validateSourceConfig({...base,url_template:'https://example.com/'+'x'.repeat(700)}),/接口地址/);
+});
