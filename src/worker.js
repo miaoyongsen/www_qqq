@@ -1,4 +1,5 @@
 import {decimal,value,total,money,pnl} from './finance.js';
+import {validateTrade,validateDividend} from './ledger.js';
 import {probe,refresh} from './market.js';
 const json=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}});
 const day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
@@ -24,6 +25,31 @@ if(p==='/api/logs'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM marke
 if(p==='/api/snapshots'&&m==='GET')return json(await rows(env.DB,'SELECT day,total,created_at FROM snapshots ORDER BY day DESC LIMIT 366'));
 if(p==='/api/snapshots'&&m==='POST'){await update(env);return json(await snapshot(env))}
 if(p.startsWith('/api/snapshots/')&&m==='DELETE'){const d=p.split('/').pop();if(!/^\d{4}-\d{2}-\d{2}$/.test(d))throw Error('无效日期');await env.DB.batch([env.DB.prepare('INSERT OR IGNORE INTO deleted_snapshots VALUES(?)').bind(d),env.DB.prepare('DELETE FROM snapshots WHERE day=?').bind(d)]);return json({ok:true})}
+if(p==='/api/trades'&&m==='GET')return json(await rows(env.DB,'SELECT t.*,a.name asset_name,a.symbol,a.currency FROM trades t JOIN assets a ON a.id=t.asset_id ORDER BY t.day DESC,t.created_at DESC LIMIT 2000'));
+if(p==='/api/trades'&&m==='POST'){
+ const x=await req.json(),a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.asset_id||'')).first();
+ if(!a)throw Error('找不到对应资产');
+ if(!['CN','HK','US'].includes(a.market))throw Error('现金或手动估值资产暂不支持证券交易录入');
+ const t=validateTrade(x,a.quantity,a.cost),id=crypto.randomUUID(),created=new Date().toISOString(),dayValue=String(x.day||'');
+ if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('交易日期无效');
+ const note=String(x.note||'').slice(0,200);
+ const batch=await env.DB.batch([
+  env.DB.prepare('UPDATE assets SET quantity=?,cost=? WHERE id=? AND quantity=? AND cost=?').bind(t.nextQuantity,t.nextCost,a.id,a.quantity,a.cost),
+  env.DB.prepare("INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM assets WHERE id=? AND quantity=? AND cost=?)").bind(id,a.id,dayValue,t.side,t.quantity,t.price,t.fee,t.realized,note,created,a.id,t.nextQuantity,t.nextCost)
+ ]);
+ if(!batch[1]?.meta?.changes)throw Error('持仓已被其他操作修改，请刷新后重试');
+ return json({id,quantity:t.nextQuantity,average_cost:t.nextCost,realized_pnl:t.realized},201);
+}
+if(p==='/api/dividends'&&m==='GET')return json(await rows(env.DB,'SELECT d.*,a.name asset_name,a.symbol FROM dividends d JOIN assets a ON a.id=d.asset_id ORDER BY d.day DESC,d.created_at DESC LIMIT 2000'));
+if(p==='/api/dividends'&&m==='POST'){
+ const x=await req.json(),a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.asset_id||'')).first();
+ if(!a)throw Error('找不到对应资产');
+ const d=validateDividend(x),dayValue=String(x.day||'');
+ if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('分红到账日期无效');
+ const id=crypto.randomUUID();
+ await env.DB.prepare('INSERT INTO dividends(id,asset_id,day,currency,gross_amount,tax_amount,net_amount,note,created_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,a.currency,d.gross,d.tax,d.net,String(x.note||'').slice(0,200),new Date().toISOString()).run();
+ return json({id,...d},201);
+}
 if(p==='/api/flows'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM flows ORDER BY day DESC'));
 if(p==='/api/flows'&&m==='POST'){const x=await req.json();if(!/^\d{4}-\d{2}-\d{2}$/.test(x.day))throw Error('无效日期');await env.DB.prepare('INSERT INTO flows VALUES(?,?,?,?)').bind(crypto.randomUUID(),x.day,decimal(x.amount).toFixed(),String(x.note||'').slice(0,200)).run();return json({ok:true})}
 if(p==='/api/settings'&&m==='POST'){const x=await req.json();await env.DB.prepare("INSERT INTO settings VALUES('year_start',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(decimal(x.year_start).toFixed()).run();return json({ok:true})}
