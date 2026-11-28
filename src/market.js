@@ -2,7 +2,7 @@ import {decimal} from './finance.js';
 const stamp=()=>new Date().toISOString();
 const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina']);
 const markets=new Set(['CN','HK','US','FX']);
-const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h.startsWith('[')||/^127\\./.test(h)||/^10\\./.test(h)||/^192\\.168\\./.test(h)||/^169\\.254\\./.test(h)||/^172\\.(1[6-9]|2\\d|3[01])\\./.test(h)||h==='0.0.0.0';
+const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h.startsWith('[')||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^169\.254\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='0.0.0.0';
 export function validateSourceConfig(x){
  const id=String(x.id||'').trim(),name=String(x.name||'').trim(),market=String(x.market||''),adapter=String(x.adapter||''),url_template=String(x.url_template||'').trim(),priority=Number(x.priority);
  if(!/^[a-z0-9_-]{2,60}$/.test(id)||!name||name.length>60||!markets.has(market)||!adapters.has(adapter))throw Error('数据源名称、市场或适配类型无效');
