@@ -29,7 +29,7 @@ function make(a,price,time,source,quality=null,previousClose=null){
  const t=new Date(time);if(!Number.isFinite(+t)||+t>Date.now()+60000)throw Error('无效行情时间');
  return {market:a.market,symbol:a.symbol,currency:a.currency,price:p,previous_close:previousClose&&decimal(String(previousClose)).gt(0)?decimal(String(previousClose)).toFixed():null,quoted_at:t.toISOString(),fetched_at:stamp(),source,quality:quality||quoteSession(a.market,t.toISOString())};
 }
-function symbols(a){
+export function symbols(a){
  const s=String(a.symbol||'').toUpperCase();
  let tencent=s,sina=s,yahoo=s,secid='';
  if(a.market==='CN'){
