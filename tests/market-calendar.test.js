@@ -5,11 +5,11 @@ import {marketClock,quoteSession} from '../src/market-calendar.js';
 test('China A-share continuous auction and lunch break use Shanghai time',()=>{
   assert.equal(marketClock('CN',Date.parse('2026-11-30T01:45:00Z')).state,'regular');
   assert.equal(marketClock('CN',Date.parse('2026-11-30T03:40:00Z')).state,'lunch_break');
-  assert.equal(marketClock('CN',Date.parse('2026-11-30T07:30:00Z')).state,'regular');
+  assert.equal(marketClock('CN',Date.parse('2026-11-30T06:30:00Z')).state,'regular');
 });
 
 test('Hong Kong session recognizes lunch break',()=>{
-  assert.equal(marketClock('HK',Date.parse('2026-11-30T04:00:00Z')).state,'regular');
+  assert.equal(marketClock('HK',Date.parse('2026-11-30T03:50:00Z')).state,'regular');
   assert.equal(marketClock('HK',Date.parse('2026-11-30T04:30:00Z')).state,'lunch_break');
   assert.equal(marketClock('HK',Date.parse('2026-11-30T05:30:00Z')).state,'regular');
 });
