@@ -1,0 +1,13 @@
+name = "www-qqq"
+main = "src/worker.js"
+compatibility_date = "2025-04-01"
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+[[d1_databases]]
+binding = "DB"
+database_name = "www-qqq"
+database_id = "REPLACE_WITH_D1_ID"
+[triggers]
+crons = ["*/5 * * * *", "50 15 * * *"]
