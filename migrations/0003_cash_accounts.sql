@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS cash_transfers (
   fee TEXT NOT NULL DEFAULT '0',
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
+  from_version_after INTEGER,
+  to_version_after INTEGER,
   FOREIGN KEY(from_asset_id) REFERENCES assets(id) ON DELETE RESTRICT,
   FOREIGN KEY(to_asset_id) REFERENCES assets(id) ON DELETE RESTRICT
 );
