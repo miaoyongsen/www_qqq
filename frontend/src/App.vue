@@ -22,6 +22,9 @@ const dividends = ref([]);
 const transfers = ref([]);
 const performance = ref(null);
 const accounts = ref([]);
+const sourceConfigs = ref([]);
+const sourceQuotes = ref([]);
+const sourceTestResults = ref({});
 const transferForm = ref({from_asset_id:'',to_asset_id:'',day:new Date().toISOString().slice(0,10),amount:'',fee:'0',note:''});
 const tradeForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),side:'BUY',quantity:'',price:'',fee:'0',note:''});
 const dividendForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),gross_amount:'',tax_amount:'0',note:''});
@@ -31,7 +34,7 @@ const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''
 const settingForm = ref({year_start:''});
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
-const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','现金划转','收益分析','资金流水','资产快照','行情中心','行情日志','系统设置'];
+const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','现金划转','收益分析','资金流水','资产快照','行情中心','数据源管理','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
@@ -73,7 +76,8 @@ async function loadPage(){
     else if(page.value==='账户管理') { assets.value=await api('assets'); accounts.value=await api('accounts'); }
     else if(page.value==='资金流水') flows.value=await api('flows');
     else if(page.value==='资产快照') snapshots.value=await api('snapshots');
-    else if(page.value==='行情中心') quotes.value=await api('quotes');
+    else if(page.value==='行情中心') { quotes.value=await api('quotes'); sourceQuotes.value=await api('source-quotes'); }
+    else if(page.value==='数据源管理') sourceConfigs.value=await api('source-configs');
     else if(page.value==='行情日志') logs.value=await api('logs');
     else if(page.value==='交易记录') { assets.value=await api('assets'); trades.value=await api('trades'); if(!tradeForm.value.asset_id&&assets.value.length)tradeForm.value.asset_id=assets.value[0].id; }
     else if(page.value==='分红记录') { assets.value=await api('assets'); dividends.value=await api('dividends'); if(!dividendForm.value.asset_id&&assets.value.length)dividendForm.value.asset_id=assets.value[0].id; }
@@ -137,6 +141,15 @@ async function refreshQuotes(){
   try {const result=await api('refresh','POST');await loadPage();setMessage('本批采集成功 '+result.filter(x=>x.ok).length+'/'+result.length+'；失败项目保留旧报价');}
   catch(e){setMessage(errorText(e));}
   finally{loading.value=false;}
+}
+async function saveSourceConfig(item){
+  try {await api('source-configs/'+item.id,'PUT',{name:item.name,url_template:item.url_template,enabled:item.enabled,priority:Number(item.priority)});sourceConfigs.value=await api('source-configs');setMessage(item.name+' 配置已保存');}
+  catch(e){setMessage(errorText(e));}
+}
+async function testSourceConfig(item){
+  const samples={CN:{symbol:'SH600900',currency:'CNY'},HK:{symbol:'00700',currency:'HKD'},US:{symbol:'AAPL',currency:'USD'},FX:{symbol:'USD',currency:'CNY'}};
+  try {sourceTestResults.value={...sourceTestResults.value,[item.id]:{loading:true}};const result=await api('source-test','POST',{id:item.id,...samples[item.market]});sourceTestResults.value={...sourceTestResults.value,[item.id]:result};sourceConfigs.value=await api('source-configs');}
+  catch(e){sourceTestResults.value={...sourceTestResults.value,[item.id]:{ok:false,error:errorText(e)}};}
 }
 async function probeQuotes(){
   try {probeResult.value=await api('probe','POST',{...probeForm.value,name:'接口测试',quantity:'1',cost:'0'});}
@@ -316,7 +329,29 @@ onUnmounted(()=>clearInterval(timer));
         <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
           <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?x.quote.price+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
         </section>
-        <section class="panel"><h2>已保存行情</h2><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>价格</th><th>币种</th><th>数据源</th><th>实际报价时间</th><th>获取时间</th><th>质量</th></tr></thead><tbody><tr v-for="x in quotes" :key="x.market+x.symbol"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.source}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
+        <section class="panel"><h2>各数据源报价对照</h2><p class="muted">同一证券可能有不同报价时间；请同时核对来源与实际报价时间，不要只看价格数值。</p><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>数据源</th><th>价格</th><th>币种</th><th>实际报价时间</th><th>获取时间</th><th>质量</th></tr></thead><tbody><tr v-for="x in sourceQuotes" :key="x.market+x.symbol+x.source_id"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source_name}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
+        <section class="panel"><h2>已保存主报价</h2><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>价格</th><th>币种</th><th>数据源</th><th>实际报价时间</th><th>获取时间</th><th>质量</th></tr></thead><tbody><tr v-for="x in quotes" :key="x.market+x.symbol"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.source}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='数据源管理'">
+        <section class="panel"><div class="panel-heading"><h2>行情数据源配置</h2><button @click="loadPage" :disabled="loading">刷新配置</button></div>
+          <p class="muted">默认接口地址沿用当前版本。可调整 HTTPS 接口地址、启用状态和优先级。优先级数字越小越优先；修改后只影响后续行情采集，不会覆盖已有历史报价。Alpaca 密钥仍由服务器环境变量保管，不在网页展示。</p>
+          <div v-for="item in sourceConfigs" :key="item.id" class="source-config-card">
+            <div class="source-config-head"><div><b>{{item.name}}</b><small>{{item.market}} · {{item.adapter}} · {{item.id}}</small></div><label class="source-enabled"><input v-model="item.enabled" type="checkbox" :true-value="1" :false-value="0"> 启用</label></div>
+            <label class="source-url-label">接口地址模板<input v-model.trim="item.url_template" type="url" maxlength="600" spellcheck="false"></label>
+            <div class="source-config-actions"><label>优先级<input v-model.number="item.priority" type="number" min="1" max="999"></label><button @click="saveSourceConfig(item)">保存配置</button><button class="secondary" @click="testSourceConfig(item)">测试接口</button></div>
+            <div class="source-status">
+              <span>最近测试：<b :class="item.last_ok===null?'muted':item.last_ok?'good':'bad'">{{item.last_ok===null?'尚无记录':item.last_ok?'成功':'失败'}}</b></span>
+              <span v-if="item.last_test_at">时间：{{item.last_test_at}}</span>
+              <span v-if="item.last_detail">{{item.last_detail}}</span>
+            </div>
+            <div v-if="sourceTestResults[item.id]" class="source-test-result">
+              <span v-if="sourceTestResults[item.id].loading">正在测试…</span>
+              <template v-else><b :class="sourceTestResults[item.id].ok?'good':'bad'">{{sourceTestResults[item.id].ok?'测试成功':'测试失败'}}</b><span v-if="sourceTestResults[item.id].quote">价格：{{sourceTestResults[item.id].quote.price}} {{sourceTestResults[item.id].quote.currency}} · 报价时间：{{sourceTestResults[item.id].quote.quoted_at}} · {{sourceTestResults[item.id].ms}}ms</span><span v-else>{{sourceTestResults[item.id].error}}</span></template>
+            </div>
+          </div>
+        </section>
+        <section class="panel"><h2>数据源使用说明</h2><ul class="source-notes"><li>每个市场分别配置数据源，A股、港股、美股和汇率互不混用。</li><li>采集时会保存每个成功数据源的独立报价；优先级数字越小，越先作为总览使用价格。</li><li>测试接口只验证样例证券，不会写入正式持仓价格。</li><li>如果某个数据源没有返回有效报价，会记录失败原因，不会把失败当作零价格。</li></ul></section>
       </template>
 
       <template v-else-if="page==='行情日志'">
