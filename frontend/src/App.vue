@@ -19,6 +19,8 @@ const quotes = ref([]);
 const logs = ref([]);
 const trades = ref([]);
 const dividends = ref([]);
+const dividendEvents = ref([]);
+const dividendEventForm = ref({asset_id:'',ex_date:new Date().toISOString().slice(0,10),pay_date:'',per_share:'',note:''});
 const transfers = ref([]);
 const performance = ref(null);
 const accounts = ref([]);
@@ -37,7 +39,7 @@ const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''
 const settingForm = ref({year_start:''});
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
-const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','现金划转','收益分析','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','行情日志','系统设置'];
+const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
@@ -84,6 +86,7 @@ async function loadPage(){
     else if(page.value==='行情日志') { logs.value=await api('logs'); sourceConfigs.value=await api('source-configs'); }
     else if(page.value==='交易记录') { assets.value=await api('assets'); trades.value=await api('trades'); if(!tradeForm.value.asset_id&&assets.value.length)tradeForm.value.asset_id=assets.value[0].id; }
     else if(page.value==='分红记录') { assets.value=await api('assets'); dividends.value=await api('dividends'); if(!dividendForm.value.asset_id&&assets.value.length)dividendForm.value.asset_id=assets.value[0].id; }
+    else if(page.value==='分红计划') { assets.value=await api('assets'); dividendEvents.value=await api('dividend-events'); if(!dividendEventForm.value.asset_id&&assets.value.length)dividendEventForm.value.asset_id=assets.value.find(a=>['CN','HK','US'].includes(a.market))?.id||''; }
     else if(page.value==='现金划转') { assets.value=await api('assets'); transfers.value=await api('cash-transfers'); }
     else if(page.value==='收益分析') performance.value=await api('performance');
     else if(page.value==='收益率分析') returnsData.value=await api('returns?period='+returnsPeriod.value);
@@ -117,6 +120,14 @@ async function deleteAsset(id){
 }
 async function saveTrade(){
   try {const result=await api('trades','POST',tradeForm.value);trades.value=await api('trades');assets.value=await api('assets');tradeForm.value={...tradeForm.value,quantity:'',price:'',fee:'0',note:''};setMessage('交易已登记；最新持仓 '+result.quantity+'，加权成本 '+result.average_cost+'，现金余额 '+result.cash_balance+'，本次已实现盈亏 '+result.realized_pnl);}
+  catch(e){setMessage(errorText(e));}
+}
+async function saveDividendEvent(){
+  try {const result=await api('dividend-events','POST',dividendEventForm.value);dividendEvents.value=await api('dividend-events');dividendEventForm.value={...dividendEventForm.value,per_share:'',note:''};setMessage('分红计划已登记；按登记时持仓 '+result.expected_shares+' 股，预计税前分红 '+result.expected_gross+' '+result.currency);}
+  catch(e){setMessage(errorText(e));}
+}
+async function setDividendEventStatus(item,status){
+  try {await api('dividend-events/'+item.id,'PUT',{status});dividendEvents.value=await api('dividend-events');setMessage('分红计划状态已更新');}
   catch(e){setMessage(errorText(e));}
 }
 async function saveDividend(){
@@ -317,6 +328,22 @@ onUnmounted(()=>clearInterval(timer));
         </section>
         <section class="panel"><h2>分红历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>到账日期</th><th>资产</th><th>币种</th><th>税前金额</th><th>税费</th><th>税后到账</th><th>备注</th></tr></thead><tbody>
           <tr v-for="x in dividends" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.currency}}</td><td>{{x.gross_amount}}</td><td>{{x.tax_amount}}</td><td>{{x.net_amount}}</td><td>{{x.note}}</td></tr>
+        </tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='分红计划'">
+        <section class="panel"><h2>登记预期分红</h2><p class="muted">当前为手动登记，不会自动推断上市公司公告。预计税前金额按登记时持仓数量 × 每股分红计算；实际到账请到「分红记录」单独登记，避免预估金额计入现金。</p>
+          <form class="form-grid" @submit.prevent="saveDividendEvent">
+            <label>证券资产<select v-model="dividendEventForm.asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>['CN','HK','US'].includes(a.market))" :key="x.id" :value="x.id">{{x.name}} · {{x.symbol}}（{{x.quantity}}股）</option></select></label>
+            <label>除权日<input v-model="dividendEventForm.ex_date" type="date" required></label>
+            <label>预计派息日<input v-model="dividendEventForm.pay_date" type="date" required></label>
+            <label>每股税前分红<input v-model="dividendEventForm.per_share" inputmode="decimal" required placeholder="例如 0.82"></label>
+            <label class="wide">备注<input v-model="dividendEventForm.note" maxlength="200" placeholder="公告来源、币种说明等"></label>
+            <div class="form-actions"><button>登记分红计划</button></div>
+          </form>
+        </section>
+        <section class="panel"><h2>分红计划列表</h2><div class="table-wrap"><table><thead><tr><th>证券</th><th>除权日</th><th>预计派息日</th><th>每股分红</th><th>登记股数</th><th>预计税前金额</th><th>币种</th><th>状态</th><th>备注</th><th>操作</th></tr></thead><tbody>
+          <tr v-for="x in dividendEvents" :key="x.id"><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.ex_date}}</td><td>{{x.pay_date}}</td><td>{{x.per_share}}</td><td>{{x.expected_shares}}</td><td>{{x.expected_gross}}</td><td>{{x.currency}}</td><td>{{x.status==='planned'?'待派息':x.status==='paid'?'已派息':'已取消'}}</td><td>{{x.note}}</td><td><button v-if="x.status==='planned'" class="small" @click="setDividendEventStatus(x,'paid')">标记已派息</button><button v-if="x.status==='planned'" class="small danger" @click="setDividendEventStatus(x,'cancelled')">取消</button></td></tr>
         </tbody></table></div></section>
       </template>
 
