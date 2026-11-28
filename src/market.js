@@ -40,7 +40,7 @@ function symbols(a){
   if(!/^\d{5}$/.test(s))throw Error('港股代码格式错误');
   tencent='hk'+s;sina='rt_hk'+s;yahoo=s.replace(/^0/,'')+'.HK';secid='116.'+s;
  }else if(a.market==='US'){
-  if(!/^[A-Z0-9.-]{1,15}$/.test(s))throw Error('美股代码格式错误');
+  if(!/^[A-Z0-9.=^-]{1,20}$/.test(s))throw Error('美股/数字货币/商品代码格式错误');
  }else if(a.market==='FX'){
   if(!/^[A-Z]{3}$/.test(s))throw Error('汇率币种代码错误');
  }
