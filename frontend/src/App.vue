@@ -230,8 +230,8 @@ onUnmounted(()=>clearInterval(timer));
           </template>
           <section v-else class="panel">
             <div class="panel-heading"><h2>资产明细</h2><span class="muted">报价时间以数据源返回为准</span></div>
-            <div class="table-wrap"><table><thead><tr><th>账户</th><th>资产</th><th>市场</th><th>数量</th><th>价格</th><th>币种</th><th>人民币市值</th><th>持仓盈亏</th><th>报价时间</th></tr></thead>
-              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td></tr></tbody>
+            <div class="table-wrap"><table><thead><tr><th>账户</th><th>资产</th><th>市场</th><th>数量</th><th>价格</th><th>币种</th><th>人民币市值</th><th>持仓盈亏</th><th>报价时间</th><th>报价状态</th></tr></thead>
+              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td><td><span v-if="x.quote_stale" class="bad">行情过期</span><span v-else-if="x.fx_stale" class="bad">汇率过期</span><span v-else class="good">有效</span></td></tr></tbody>
             </table></div>
           </section>
           <p class="footnote">行情可能存在延迟；免费数据源不保证实时性。当前版本用于资产记录与估值核对，不用于交易执行。</p>
@@ -359,7 +359,7 @@ onUnmounted(()=>clearInterval(timer));
         <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
           <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.name||x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?x.quote.price+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
         </section>
-        <section class="panel"><h2>各数据源报价对照</h2><p class="muted">同一证券可能有不同报价时间；请同时核对来源与实际报价时间，不要只看价格数值。</p><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>数据源</th><th>价格</th><th>币种</th><th>实际报价时间</th><th>获取时间</th><th>质量</th></tr></thead><tbody><tr v-for="x in sourceQuotes" :key="x.market+x.symbol+x.source_id"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source_name}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
+        <section class="panel"><h2>各数据源报价对照</h2><p class="muted">同一证券可能有不同报价时间；请同时核对来源与实际报价时间，不要只看价格数值。</p><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>数据源</th><th>价格</th><th>币种</th><th>实际报价时间</th><th>获取时间</th><th>状态</th><th>质量</th></tr></thead><tbody><tr v-for="x in sourceQuotes" :key="x.market+x.symbol+x.source_id"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source_name}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{Date.now()-Date.parse(x.quoted_at)>96*3600000?'可能过期':'时间正常'}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
         <section class="panel"><h2>已保存主报价</h2><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>价格</th><th>币种</th><th>数据源</th><th>实际报价时间</th><th>获取时间</th><th>质量</th></tr></thead><tbody><tr v-for="x in quotes" :key="x.market+x.symbol"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{sourceConfigs.find(s=>s.id===x.source)?.name||x.source}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
       </template>
 
@@ -381,7 +381,7 @@ onUnmounted(()=>clearInterval(timer));
             </div>
           </div>
         </section>
-        <section class="panel"><h2>数据源使用说明</h2><ul class="source-notes"><li>每个市场分别配置数据源，A股、港股、美股和汇率互不混用。</li><li>采集时会保存每个成功数据源的独立报价；优先级数字越小越优先；采集时优先使用成功来源中优先级最高的一家，同时保留所有来源报价供对照。</li><li>测试接口只验证样例证券，不会写入正式持仓价格。</li><li>如果某个数据源没有返回有效报价，会记录失败原因，不会把失败当作零价格。</li></ul></section>
+        <section class="panel"><h2>数据源使用说明</h2><ul class="source-notes"><li>每个市场分别配置数据源，A股、港股、美股和汇率互不混用。</li><li>采集时会保存每个成功数据源的独立报价；优先使用报价时间更新的数据；多个来源报价时间相差不超过15分钟时，按优先级选择（数字越小越优先）。所有成功来源的报价都会单独保存。</li><li>测试接口只验证样例证券，不会写入正式持仓价格。</li><li>如果某个数据源没有返回有效报价，会记录失败原因，不会把失败当作零价格。</li></ul></section>
       </template>
 
       <template v-else-if="page==='行情日志'">
