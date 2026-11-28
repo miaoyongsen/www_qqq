@@ -49,7 +49,16 @@ done
 if ss -ltnH "sport = :$PORT" | grep -q .; then
   echo "端口仍被占用，拒绝误杀其他服务"; ss -ltnp "sport = :$PORT"; exit 1
 fi
-echo "[4/5] 更新本地数据库结构"
+echo "[4/5] 备份本地 D1 数据并更新数据库结构"
+if [[ -d ".wrangler/state" ]]; then
+  mkdir -p backups
+  backup="backups/pre-update-$(date +%Y%m%d-%H%M%S).tar.gz"
+  tar -czf "$backup" .wrangler/state
+  chmod 600 "$backup"
+  echo "数据库状态备份：$PWD/$backup"
+else
+  echo "未发现本地 Wrangler 数据目录，跳过本地状态备份"
+fi
 ./node_modules/.bin/wrangler d1 migrations apply www-qqq --local
 if [[ ! -f .dev.vars ]]; then
   (umask 077; printf 'ADMIN_TOKEN=%s\n' "$(openssl rand -hex 24)" > .dev.vars)
