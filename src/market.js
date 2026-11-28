@@ -1,7 +1,7 @@
 import {decimal} from './finance.js';
 import {quoteSession} from './market-calendar.js';
 const stamp=()=>new Date().toISOString();
-const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken']);
+const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken','coinpaprika','coingecko']);
 const markets=new Set(['CN','HK','US','FX','CRYPTO']);
 const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h.startsWith('[')||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^169\.254\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='0.0.0.0';
 export function validateSourceConfig(x){
@@ -14,7 +14,7 @@ export function validateSourceConfig(x){
  if(u.protocol!=='https:'||u.username||u.password||blockedHost(u.hostname))throw Error('仅允许公网 HTTPS 接口，不允许本机、内网或带账号密码的地址');
  if(!Number.isInteger(priority)||priority<1||priority>999)throw Error('优先级必须为 1 到 999');
  if(adapter==='alpaca'&&u.hostname!=='data.alpaca.markets')throw Error('Alpaca 数据源只能使用官方 data.alpaca.markets 域名，避免 API 密钥泄露');
- if(['coinbase','kraken'].includes(adapter)&&market!=='CRYPTO')throw Error('数字货币适配器仅支持数字货币');
+ if(['coinbase','kraken','coinpaprika','coingecko'].includes(adapter)&&market!=='CRYPTO')throw Error('数字货币适配器仅支持数字货币');
  if(adapter==='stooq'&&market!=='US')throw Error('Stooq 适配器仅支持美股');
  if(adapter==='sina'&&!['CN','US'].includes(market))throw Error('新浪适配器仅支持 A 股和美股');
  if(adapter==='frankfurter'&&market!=='FX')throw Error('Frankfurter 适配器仅支持汇率');
@@ -85,7 +85,15 @@ export function parseSinaUS(a,f,name){
  return make(a,valid[0].price,valid[0].time,name,null,f[26]);
 }
 async function parse(config,a,env){
- const url=endpoint(config,a),adapter=config.adapter;
+ const adapter=config.adapter;
+ const ids={BTC:['btc-bitcoin','bitcoin'],ETH:['eth-ethereum','ethereum'],SOL:['sol-solana','solana'],XRP:['xrp-xrp','ripple'],DOGE:['doge-dogecoin','dogecoin']};
+ if(['coinpaprika','coingecko'].includes(adapter)){
+  const ticker=String(a.symbol).toUpperCase(),id=ids[ticker]?.[adapter==='coinpaprika'?0:1];if(!id)throw Error('该聚合源暂未配置此币种的唯一 ID');
+  const url=endpoint({...config,url_template:config.url_template.replaceAll('{symbol}',id)},a),j=await (await get(url)).json();
+  if(adapter==='coinpaprika'){if(j.id!==id||j.symbol!==ticker||!j.last_updated)throw Error('CoinPaprika 币种或时间不匹配');return make(a,j.quotes?.USD?.price,j.last_updated,config.name,'continuous');}
+  const q=j[id];if(!q?.last_updated_at)throw Error('CoinGecko 缺少报价时间');return make(a,q.usd,q.last_updated_at*1000,config.name,'continuous');
+ }
+ const url=endpoint(config,a);
  if(adapter==='coinbase'){
  const j=await (await get(url)).json();
  return make(a,j.price,j.time,config.name,'continuous');
