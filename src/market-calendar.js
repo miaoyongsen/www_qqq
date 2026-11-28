@@ -6,6 +6,7 @@ function parts(value,zone){
 }
 const minutes=p=>p.hour*60+p.minute;
 export function marketClock(market,now=Date.now(),holidays=[]){
+ if(market==='CRYPTO')return {market,timezone:'UTC',state:'continuous',label:'全天交易',local_time:new Date(now).toISOString(),calendar_note:'数字货币全天交易，交易平台可能维护'};
  if(market==='FX')return {market,timezone:'UTC',state:'daily_reference',label:'每日参考汇率',local_time:new Date(now).toISOString(),calendar_note:'工作日参考汇率；不是实时外汇报价'};
  const zone=zones[market];if(!zone)throw Error('不支持的市场');
  const p=parts(now,zone),n=minutes(p),weekend=p.weekday==='Sat'||p.weekday==='Sun',holiday=holidays.find(x=>x.market===market&&x.day===p.date);
@@ -30,6 +31,7 @@ export function marketClock(market,now=Date.now(),holidays=[]){
  return {market,timezone:zone,state,label,local_time:p.time,weekday:p.weekday,local_date:p.date,holiday_name:holiday?.name||null,calendar_note:'仅识别交易日历中已维护的节假日/提前收市记录；未维护年份、临时休市及个股停牌仍需核验'};
 }
 export function quoteSession(market,quotedAt,holidays=[]){
+ if(market==='CRYPTO')return 'continuous';
  if(market==='FX')return 'daily_reference';
  const c=marketClock(market,Date.parse(quotedAt),holidays);
  return c.state==='holiday'||c.state==='weekend'?'outside_session':c.state==='early_close'?'early_close':c.state==='regular'?'regular_market':c.state==='pre_market'?'pre_market':c.state==='after_hours'?'after_hours':c.state==='lunch_break'?'lunch_break':'outside_session';
