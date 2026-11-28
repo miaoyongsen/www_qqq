@@ -110,7 +110,7 @@ function recognizeAssetSymbol(){
   const raw=String(assetForm.value.symbol||'').trim().toUpperCase();
   if(!raw||assetForm.value.market==='CASH'||assetForm.value.market==='MANUAL')return;
   if(/^\d{6}$/.test(raw)&&assetForm.value.market==='CN'){
-    assetForm.value.symbol=(raw.startsWith('6')?'SH':raw.startsWith('4')||raw.startsWith('8')?'BJ':'SZ')+raw;
+    assetForm.value.symbol=(raw.startsWith('6')||raw.startsWith('5')?'SH':raw.startsWith('4')||raw.startsWith('8')?'BJ':'SZ')+raw;
     assetForm.value.currency='CNY';
   }else if(/^\d{1,5}$/.test(raw)&&assetForm.value.market==='HK'){
     assetForm.value.symbol=raw.padStart(5,'0');assetForm.value.currency='HKD';
@@ -288,7 +288,7 @@ onUnmounted(()=>clearInterval(timer));
             <label>资产名称<input v-model.trim="assetForm.name" required maxlength="100"></label>
             <label>资产类别<select v-model="assetForm.asset_type"><option v-for="x in ['证券','场内ETF','场外基金','实物黄金','数字货币','国债逆回购','银行存款','现金','理财','其他资产','负债']" :key="x">{{x}}</option></select></label>
             <label>账户<input v-model.trim="assetForm.account" required maxlength="100"></label>
-            <label>估值方式<select v-model="assetForm.market"><option value="CN">A股行情源</option><option value="HK">港股行情源</option><option value="US">美股 / Yahoo 行情源</option><option value="CASH">现金余额</option><option value="MANUAL">手动估值</option></select></label>
+            <label>估值方式<select v-model="assetForm.market" @change="assetForm.asset_type=assetForm.market==='CASH'?'现金':assetForm.asset_type"><option value="CN">A股行情源</option><option value="HK">港股行情源</option><option value="US">美股 / Yahoo 行情源</option><option value="CASH">现金余额</option><option value="MANUAL">手动估值</option></select></label>
             <label>代码 / 行情代码<input v-model.trim="assetForm.symbol" @blur="recognizeAssetSymbol" :disabled="assetForm.market==='CASH'||assetForm.market==='MANUAL'" placeholder="例如 600900 / NVDA / BTC-USD / GC=F"></label>
             <label>行业分类<input v-model.trim="assetForm.sector" maxlength="60" placeholder="例如 公用事业、银行、科技"></label>
             <label>币种<select v-model="assetForm.currency"><option v-for="c in ['CNY','USD','HKD','JPY','EUR','GBP','SGD']" :key="c">{{c}}</option></select></label>
@@ -308,6 +308,7 @@ onUnmounted(()=>clearInterval(timer));
           <p v-if="[...allocation.market,...allocation.currency,...allocation.sector].some(x=>!x.complete)" class="notice">部分行情或汇率已过期/缺失，相关分类金额和占比暂不完整，请先更新行情。</p>
           <section class="panel"><h2>按市场分布</h2><div v-for="x in allocation.market" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.market,x)+'%'}"></div></div><small>{{allocationShare(allocation.market,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
           <section class="panel"><h2>按币种分布（人民币折算）</h2><div v-for="x in allocation.currency" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.currency,x)+'%'}"></div></div><small>{{allocationShare(allocation.currency,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
+          <section class="panel"><h2>按资产类别分布</h2><div v-for="x in allocation.type" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.type,x)+'%'}"></div></div><small>{{allocationShare(allocation.type,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
           <section class="panel"><h2>按行业分布</h2><p class="muted">行业分类在资产管理中维护；未填写的资产归入「未分类」。</p><div v-for="x in allocation.sector" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.sector,x)+'%'}"></div></div><small>{{allocationShare(allocation.sector,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
         </template>
       </template>
