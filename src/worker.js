@@ -14,8 +14,38 @@ async function update(env){const a=await rows(env.DB,'SELECT DISTINCT market,sym
 const cursor=await env.DB.prepare("SELECT value FROM settings WHERE key='refresh_cursor'").first();const start=Number(cursor?.value||0)%Math.max(work.length,1);const batch=[...work.slice(start),...work.slice(0,start)].slice(0,6);const results=[];for(const item of batch){try{results.push({...item,ok:await refresh(item,env)})}catch(e){results.push({...item,ok:false,error:String(e.message)})}}await env.DB.prepare("INSERT INTO settings VALUES('refresh_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String((start+batch.length)%Math.max(work.length,1))).run();return results}
 async function snapshot(env){const v=await inventory(env);if(!v.complete)return {ok:false,error:'行情或汇率缺失，未生成快照'};if(v.details.some(x=>x.quote_stale||x.fx_stale))return {ok:false,error:'行情或汇率超过有效期，未生成快照'};const d=day();if(await env.DB.prepare('SELECT day FROM deleted_snapshots WHERE day=?').bind(d).first())return {ok:false,error:'该日期已删除'};await env.DB.prepare('INSERT INTO snapshots VALUES(?,?,?,?) ON CONFLICT(day) DO NOTHING').bind(d,v.total,JSON.stringify(v.details),new Date().toISOString()).run();return {ok:true,day:d,total:v.total}}
 async function overview(env){const v=await inventory(env),d=day(),prev=await env.DB.prepare('SELECT day,total FROM snapshots WHERE day<? ORDER BY day DESC LIMIT 1').bind(d).first(),year=d.slice(0,4)+'-01-01',annual=await env.DB.prepare('SELECT total FROM snapshots WHERE day=?').bind(year).first(),setting=await env.DB.prepare("SELECT value FROM settings WHERE key='year_start'").first();const daily=prev&&prev.day===new Date(Date.now()+28800000-86400000).toISOString().slice(0,10)&&v.complete?money(pnl(v.total,prev.total,(await rows(env.DB,'SELECT amount FROM flows WHERE day>? AND day<=?',prev.day,d)).map(x=>x.amount))):null;const base=annual?.total??setting?.value;const yearly=base!=null&&v.complete?money(pnl(v.total,base,(await rows(env.DB,'SELECT amount FROM flows WHERE day>=? AND day<=?',year,d)).map(x=>x.amount))):null;return {...v,daily,yearly,previous_day:prev?.day??null}}
-async function authenticated(req,env){if(!env.ADMIN_TOKEN||env.ADMIN_TOKEN.length<32)return false;const v=req.headers.get('Authorization')||'';const enc=new TextEncoder();const hash=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(x)));const a=await hash(v),b=await hash('Bearer '+env.ADMIN_TOKEN);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0}
-export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname,m=req.method;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);if(!await authenticated(req,env))return json({error:'未认证'},401);try{
+const SESSION_AGE=86400;
+const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
+const sessionToken=req=>((req.headers.get('Cookie')||'').match(/(?:^|;\s*)qqq_session=([a-f0-9]{64})(?:;|$)/)||[])[1]||'';
+// CF-Connecting-IP is trustworthy only when the origin is reachable exclusively through a trusted Cloudflare proxy.
+const sessionIP=(req,env)=>env.TRUST_CF_IP==='1'?(req.headers.get('CF-Connecting-IP')||''):'';
+const secureCookie=req=>new URL(req.url).protocol==='https:';
+function cookie(req,value,age){return 'qqq_session='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secureCookie(req)?'; Secure':'')}
+const sessionResponse=(req,value,age)=>Response.json({ok:true},{headers:{'Cache-Control':'no-store','Set-Cookie':cookie(req,value,age)}});
+async function authenticated(req,env){
+ if(!env.ADMIN_TOKEN||env.ADMIN_TOKEN.length<32)return false;
+ const t=sessionToken(req);if(!t)return false;
+ const ip=sessionIP(req,env);if(env.TRUST_CF_IP==='1'&&!ip)return false;
+ const row=await env.DB.prepare('SELECT expires_at,ip,password_version FROM login_sessions WHERE token_hash=?').bind(await digest(t)).first();
+ return !!row&&row.expires_at>Math.floor(Date.now()/1000)&&row.ip===ip&&row.password_version===await digest(env.ADMIN_TOKEN);
+}
+async function loginSession(req,env){
+ if(!env.ADMIN_TOKEN||env.ADMIN_TOKEN.length<32)return json({error:'服务器密码未配置'},503);
+ const input=await req.json(),a=await digest(String(input.password||'')),b=await digest(env.ADMIN_TOKEN);
+ let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);
+ if(diff)return json({error:'密码错误'},401);
+ const ip=sessionIP(req,env);if(env.TRUST_CF_IP==='1'&&!ip)return json({error:'缺少可信客户端 IP'},403);
+ const t=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join(''),now=Math.floor(Date.now()/1000);
+ await env.DB.prepare('DELETE FROM login_sessions WHERE expires_at<=?').bind(now).run();
+ await env.DB.prepare('INSERT INTO login_sessions(token_hash,expires_at,ip,password_version) VALUES(?,?,?,?)').bind(await digest(t),now+SESSION_AGE,ip,b).run();
+ return sessionResponse(req,t,SESSION_AGE);
+}
+export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname,m=req.method;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);try{
+if(m!=='GET'&&m!=='HEAD'&&req.headers.get('Origin')&&req.headers.get('Origin')!==u.origin)return json({error:'拒绝跨站请求'},403);
+if(p==='/api/login'&&m==='POST')return await loginSession(req,env);
+if(p==='/api/logout'&&m==='POST'){const t=sessionToken(req);if(t)await env.DB.prepare('DELETE FROM login_sessions WHERE token_hash=?').bind(await digest(t)).run();return sessionResponse(req,'',0)}
+if(!await authenticated(req,env))return json({error:'未认证'},401);
+if(p==='/api/session'&&m==='GET')return json({ok:true});
 if(p==='/api/overview'&&m==='GET')return json(await overview(env));
 if(p==='/api/allocation'&&m==='GET'){
  const v=await inventory(env),groups={market:new Map(),currency:new Map(),sector:new Map(),type:new Map()};
