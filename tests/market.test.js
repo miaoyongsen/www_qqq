@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateSourceConfig} from '../src/market.js';
+import {validateSourceConfig,symbols} from '../src/market.js';
 
 const base={id:'sina_cn',name:'新浪财经',market:'CN',adapter:'sina',url_template:'https://hq.sinajs.cn/list={sina_symbol}',enabled:1,priority:40};
 
@@ -36,4 +36,13 @@ test('rejects IPv6 loopback and unknown placeholders',()=>{
 
 test('Alpaca API keys cannot be sent to a custom host',()=>{
   assert.throws(()=>validateSourceConfig({id:'alpaca_us',name:'Alpaca',market:'US',adapter:'alpaca',url_template:'https://attacker.example/{symbol}',enabled:1,priority:10}),/API 密钥泄露/);
+});
+
+test('normalizes exchange-listed crypto and commodity symbols for Yahoo',()=>{
+  assert.equal(symbols({market:'US',symbol:'BTC-USD',currency:'USD'}).yahoo_symbol,'BTC-USD');
+  assert.equal(symbols({market:'US',symbol:'GC=F',currency:'USD'}).yahoo_symbol,'GC=F');
+});
+
+test('normalizes Hong Kong symbols without losing leading zeros',()=>{
+  assert.equal(symbols({market:'HK',symbol:'00005',currency:'HKD'}).yahoo_symbol,'5.HK');
 });
