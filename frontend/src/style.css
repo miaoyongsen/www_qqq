@@ -7,3 +7,33 @@
 .allocation-row{display:grid;grid-template-columns:minmax(130px,1fr) minmax(100px,2fr) 95px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid #edf1f5}.allocation-label{display:flex;flex-direction:column;gap:3px;min-width:0}.allocation-label b{font-size:13px}.allocation-label span,.allocation-row small{font-size:12px;color:#7e8b9c;overflow-wrap:anywhere}.allocation-track{height:9px;background:#edf1f5;border-radius:99px;overflow:hidden}.allocation-fill{height:100%;background:#527b9e;border-radius:99px;min-width:0}.return-grid{margin-top:16px}.return-grid .summary-card{min-height:120px}@media(max-width:600px){.allocation-row{grid-template-columns:1fr 80px;gap:6px}.allocation-track{grid-column:1/-1;grid-row:2}.allocation-row small{grid-column:2;grid-row:1;text-align:right}.allocation-label span{font-size:11px}}
 
 .market-clock-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.market-clock-card{border:1px solid #e5ebf2;border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:7px;min-width:0}.market-clock-card>b{font-size:13px;color:#64748b}.market-clock-card>strong{font-size:17px}.market-clock-card>span{font-size:12px;color:#65758a}.market-clock-card>small{font-size:11px;line-height:1.55;color:#8793a2}.market-state{color:#8b6a31}.market-clock-card .good{color:#21845b}
+
+/* Night theme */
+:root[data-theme="dark"]{color-scheme:dark;background:#10141b;color:#e0e6ef}
+[data-theme="dark"] .login-screen{background:#10141b}
+[data-theme="dark"] .topbar{background:#141b26;border-bottom:1px solid #303a49}
+[data-theme="dark"] .sidebar{background:#171f2b}
+[data-theme="dark"] .sidebar button{color:#bfcbd9}
+[data-theme="dark"] .sidebar button.active,[data-theme="dark"] .sidebar button:hover{background:#30445d;color:#fff}
+[data-theme="dark"] .summary-card,[data-theme="dark"] .panel{background:#1b2430;border-color:#303c4c;box-shadow:none}
+[data-theme="dark"] .summary-card.primary{background:#243d56;border-color:#385675}
+[data-theme="dark"] th{background:#222d3b;color:#b9c7d8}
+[data-theme="dark"] td{color:#dce4ef}
+[data-theme="dark"] th,[data-theme="dark"] td,[data-theme="dark"] .mobile-asset,[data-theme="dark"] .probe-row,[data-theme="dark"] .cash-line,[data-theme="dark"] .allocation-row{border-color:#303c4c}
+[data-theme="dark"] input:not([type=checkbox]),[data-theme="dark"] select,[data-theme="dark"] textarea{background:#111923;color:#e0e6ef;border:1px solid #435267;border-radius:7px}
+[data-theme="dark"] input::placeholder{color:#8998aa}
+[data-theme="dark"] .account-card,[data-theme="dark"] .source-config-card,[data-theme="dark"] .market-clock-card{border-color:#354254}
+[data-theme="dark"] button{background:#345575;color:#f2f6fc}
+[data-theme="dark"] button:hover{background:#42698d}
+[data-theme="dark"] .secondary,[data-theme="dark"] .small,[data-theme="dark"] .source-config-actions .secondary{background:#2b394b;color:#dce6f2}
+[data-theme="dark"] .notice,[data-theme="dark"] .source-test-result{background:#25354a;color:#d1e3f7}
+[data-theme="dark"] .allocation-track{background:#354254}
+[data-theme="dark"] .allocation-fill{background:#80a9d3}
+[data-theme="dark"] .trend-chart polyline{stroke:#80a9d3}
+[data-theme="dark"] .trend-chart line{stroke:#465568}
+[data-theme="dark"] .muted,[data-theme="dark"] .footnote,[data-theme="dark"] .summary-card span,[data-theme="dark"] .summary-card small,[data-theme="dark"] label,[data-theme="dark"] small,[data-theme="dark"] .source-status,[data-theme="dark"] .source-notes,[data-theme="dark"] .allocation-label span,[data-theme="dark"] .market-clock-card>b,[data-theme="dark"] .market-clock-card>span,[data-theme="dark"] .loading{color:#aab9cc}
+[data-theme="dark"] .good,[data-theme="dark"] .market-clock-card .good{color:#68d6a3}
+[data-theme="dark"] .bad,[data-theme="dark"] .danger,[data-theme="dark"] .login-error{color:#ff9999}
+[data-theme="dark"] .market-state{color:#e6bc75}
+.theme-toggle{white-space:nowrap}
+@media(max-width:420px){.topbar{height:auto;min-height:58px;flex-wrap:wrap;gap:5px;padding:8px 10px}.top-actions{flex-wrap:wrap}.top-actions .subtle{padding:6px;font-size:11px}}
