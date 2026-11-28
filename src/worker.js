@@ -1,6 +1,7 @@
 import {decimal,value,total,money,pnl} from './finance.js';
 import {validateTrade,validateDividend,cashForTrade,cashForDividend,cashTransfer} from './ledger.js';
 import {probe,refresh,sourceConfigs,validateSourceConfig,testSource} from './market.js';
+import {modifiedDietz,xirr} from './returns.js';
 const json=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}});
 const day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
 const rows=async(db,sql,...args)=>(await db.prepare(sql).bind(...args).all()).results;
@@ -22,7 +23,7 @@ if(p==='/api/allocation'&&m==='GET'){
   const g=groups[key],item=g.get(label)||{name:label,count:0,value:decimal('0'),complete:true};
   item.count++;if(x.amount===null)item.complete=false;else item.value=item.value.plus(decimal(x.amount));g.set(label,item);
  }}
- const output={};for(const [key,g] of Object.entries(groups))output[key]=[...g.values()].map(x=>({...x,value_cny:x.complete?money(x.value):null})).sort((a,b)=>(b.value?.toNumber?.()||0)-(a.value?.toNumber?.()||0));
+ const output={};for(const [key,g] of Object.entries(groups))output[key]=[...g.values()].sort((a,b)=>b.value.comparedTo(a.value)).map(({value,...x})=>({...x,value_cny:x.complete?money(value):null}));
  return json(output);
 }
 if(p==='/api/accounts'&&m==='GET'){
@@ -107,6 +108,18 @@ if(p==='/api/cash-transfers'&&m==='POST'){
   env.DB.prepare('INSERT INTO cash_transfers(id,day,from_asset_id,to_asset_id,currency,amount,fee,note,created_at,from_version_after,to_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,dayValue,from.id,to.id,from.currency,amount.toFixed(),fee.toFixed(),String(x.note||'').slice(0,200),new Date().toISOString(),fv+1,tv+1)
  ]);
  return json({id,from_balance:nextFrom.toFixed(),to_balance:nextTo.toFixed()},201);
+}
+if(p==='/api/returns'&&m==='GET'){
+ const period=u.searchParams.get('period')||'ytd',today=day(),target=new Date(today+'T00:00:00Z');
+ if(period==='ytd')target.setUTCMonth(0,1);else if(period==='1y')target.setUTCDate(target.getUTCDate()-365);else if(period!=='all')throw Error('不支持的收益周期');
+ const targetDay=target.toISOString().slice(0,10),snaps=await rows(env.DB,'SELECT day,total FROM snapshots WHERE day<=? ORDER BY day',today);
+ if(!snaps.length)return json({available:false,reason:'尚无资产快照，暂时无法计算收益率'});
+ let start=snaps.filter(x=>x.day<=targetDay).at(-1)||snaps[0];
+ const current=await inventory(env);if(!current.complete)return json({available:false,reason:'当前行情或汇率不完整，无法计算收益率'});
+ if(today<=start.day)return json({available:false,reason:'所选周期内至少需要两个不同日期的估值'});
+ const flows=await rows(env.DB,'SELECT day,amount,note FROM flows WHERE day>? AND day<=? ORDER BY day',start.day,today);
+ const dietz=modifiedDietz(start.total,current.total,flows,start.day,today),moneyWeighted=xirr(start.total,current.total,flows,start.day,today);
+ return json({available:true,period,start_day:start.day,end_day:today,beginning_value:start.total,ending_value:current.total,external_flows:money(flows.reduce((a,x)=>a.plus(decimal(x.amount)),decimal('0'))),modified_dietz_pct:dietz,xirr_pct:moneyWeighted,flow_count:flows.length,method:'Modified Dietz + XIRR',note:'基于已保存快照和登记的外部资金流水；未登记的外部入金/出金会影响结果。'});
 }
 if(p==='/api/performance'&&m==='GET'){
  const trades=await rows(env.DB,"SELECT a.currency,t.realized_pnl FROM trades t JOIN assets a ON a.id=t.asset_id WHERE t.side='SELL'");
