@@ -37,7 +37,7 @@ const transferForm = ref({from_asset_id:'',to_asset_id:'',day:new Date().toISOSt
 const tradeForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),side:'BUY',quantity:'',price:'',fee:'0',note:''});
 const dividendForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),gross_amount:'',tax_amount:'0',note:''});
 const editingId = ref('');
-const assetForm = ref({name:'',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1',sector:'未分类'});
+const assetForm = ref({name:'',asset_type:'证券',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1',sector:'未分类'});
 const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''});
 const settingForm = ref({year_start:''});
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
@@ -103,14 +103,27 @@ async function loadPage(){
 async function go(name){
   page.value=name; editingId.value=''; await loadPage();
 }
+function recognizeAssetSymbol(){
+  const raw=String(assetForm.value.symbol||'').trim().toUpperCase();
+  if(!raw||assetForm.value.market==='CASH'||assetForm.value.market==='MANUAL')return;
+  if(/^\\d{6}$/.test(raw)&&assetForm.value.market==='CN'){
+    assetForm.value.symbol=(raw.startsWith('6')?'SH':raw.startsWith('4')||raw.startsWith('8')?'BJ':'SZ')+raw;
+    assetForm.value.currency='CNY';
+  }else if(/^\\d{1,5}$/.test(raw)&&assetForm.value.market==='HK'){
+    assetForm.value.symbol=raw.padStart(5,'0');assetForm.value.currency='HKD';
+  }else if(assetForm.value.market==='US'){
+    assetForm.value.symbol=raw;
+    assetForm.value.currency='USD';
+  }
+}
 function editAsset(item){
   editingId.value=item.id;
-  assetForm.value={name:item.name,account:item.account,market:item.market,symbol:item.symbol,currency:item.currency,quantity:item.quantity,cost:item.cost,manual_price:item.manual_price||'1',sector:item.sector||'未分类'};
+  assetForm.value={name:item.name,asset_type:item.asset_type||'证券',account:item.account,market:item.market,symbol:item.symbol,currency:item.currency,quantity:item.quantity,cost:item.cost,manual_price:item.manual_price||'1',sector:item.sector||'未分类'};
   window.scrollTo({top:0,behavior:'smooth'});
 }
 function clearAssetForm(){
   editingId.value='';
-  assetForm.value={name:'',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1',sector:'未分类'};
+  assetForm.value={name:'',asset_type:'证券',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1',sector:'未分类'};
 }
 async function saveAsset(){
   try {
@@ -269,9 +282,10 @@ onUnmounted(()=>clearInterval(timer));
           <h2>{{editingId?'编辑资产':'新增资产'}}</h2><p class="muted">现金账户：市场选择「现金」，账户名称请与对应证券账户保持一致，币种也必须一致。买卖及分红会自动更新该现金余额。</p>
           <form class="form-grid" @submit.prevent="saveAsset">
             <label>资产名称<input v-model.trim="assetForm.name" required maxlength="100"></label>
+            <label>资产类别<select v-model="assetForm.asset_type"><option v-for="x in ['证券','场内ETF','场外基金','实物黄金','数字货币','国债逆回购','银行存款','现金','理财','其他资产','负债']" :key="x">{{x}}</option></select></label>
             <label>账户<input v-model.trim="assetForm.account" required maxlength="100"></label>
-            <label>市场<select v-model="assetForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option><option value="CASH">现金</option><option value="MANUAL">手动估值</option></select></label>
-            <label>证券代码<input v-model.trim="assetForm.symbol" :disabled="assetForm.market==='CASH'||assetForm.market==='MANUAL'" placeholder="例如 SH600900 / NVDA"></label>
+            <label>估值方式<select v-model="assetForm.market"><option value="CN">A股行情源</option><option value="HK">港股行情源</option><option value="US">美股 / Yahoo 行情源</option><option value="CASH">现金余额</option><option value="MANUAL">手动估值</option></select></label>
+            <label>代码 / 行情代码<input v-model.trim="assetForm.symbol" @blur="recognizeAssetSymbol" :disabled="assetForm.market==='CASH'||assetForm.market==='MANUAL'" placeholder="例如 600900 / NVDA / BTC-USD / GC=F"></label>
             <label>行业分类<input v-model.trim="assetForm.sector" maxlength="60" placeholder="例如 公用事业、银行、科技"></label>
             <label>币种<select v-model="assetForm.currency"><option v-for="c in ['CNY','USD','HKD','JPY','EUR','GBP','SGD']" :key="c">{{c}}</option></select></label>
             <label>持有数量 / 现金余额<input v-model="assetForm.quantity" inputmode="decimal" required></label>
@@ -280,8 +294,8 @@ onUnmounted(()=>clearInterval(timer));
             <div class="form-actions"><button type="submit">{{editingId?'保存修改':'添加资产'}}</button><button v-if="editingId" type="button" class="secondary" @click="clearAssetForm">取消</button></div>
           </form>
         </section>
-        <section class="panel"><h2>已有资产</h2><div class="table-wrap"><table><thead><tr><th>名称</th><th>账户</th><th>市场</th><th>代码</th><th>行业</th><th>数量</th><th>操作</th></tr></thead><tbody>
-          <tr v-for="x in assets" :key="x.id"><td>{{x.name}}</td><td>{{x.account}}</td><td>{{x.market}}</td><td>{{x.symbol||'—'}}</td><td>{{x.sector||'未分类'}}</td><td>{{amount(x.quantity)}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
+        <section class="panel"><h2>已有资产</h2><div class="table-wrap"><table><thead><tr><th>名称</th><th>类别</th><th>账户</th><th>市场</th><th>代码</th><th>行业</th><th>数量</th><th>操作</th></tr></thead><tbody>
+          <tr v-for="x in assets" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.account}}</td><td>{{x.market}}</td><td>{{x.symbol||'—'}}</td><td>{{x.sector||'未分类'}}</td><td>{{amount(x.quantity)}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
         </tbody></table></div></section>
       </template>
 
