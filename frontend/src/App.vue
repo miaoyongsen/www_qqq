@@ -81,7 +81,7 @@ async function loadPage(){
     else if(page.value==='资产快照') snapshots.value=await api('snapshots');
     else if(page.value==='行情中心') { quotes.value=await api('quotes'); sourceQuotes.value=await api('source-quotes'); }
     else if(page.value==='数据源管理') sourceConfigs.value=await api('source-configs');
-    else if(page.value==='行情日志') logs.value=await api('logs');
+    else if(page.value==='行情日志') { logs.value=await api('logs'); sourceConfigs.value=await api('source-configs'); }
     else if(page.value==='交易记录') { assets.value=await api('assets'); trades.value=await api('trades'); if(!tradeForm.value.asset_id&&assets.value.length)tradeForm.value.asset_id=assets.value[0].id; }
     else if(page.value==='分红记录') { assets.value=await api('assets'); dividends.value=await api('dividends'); if(!dividendForm.value.asset_id&&assets.value.length)dividendForm.value.asset_id=assets.value[0].id; }
     else if(page.value==='现金划转') { assets.value=await api('assets'); transfers.value=await api('cash-transfers'); }
@@ -304,7 +304,7 @@ onUnmounted(()=>clearInterval(timer));
       </template>
 
       <template v-else-if="page==='分红记录'">
-        <section class="panel"><h2>登记现金分红</h2><p class="muted">记录税前分红、税费和税后到账。分红单独统计，不会自动增加证券持仓或现金余额，避免重复计算资产。</p>
+        <section class="panel"><h2>登记现金分红</h2><p class="muted">记录税前分红、税费和税后到账。登记后自动增加同账户、同币种的现金余额，不改变证券持仓数量。</p>
           <form class="form-grid" @submit.prevent="saveDividend">
             <label>证券资产<select v-model="dividendForm.asset_id" required><option v-for="x in assets.filter(a=>['CN','HK','US'].includes(a.market))" :key="x.id" :value="x.id">{{x.name}} · {{x.symbol}}</option></select></label>
             <label>到账日期<input v-model="dividendForm.day" type="date" required></label>
@@ -357,10 +357,10 @@ onUnmounted(()=>clearInterval(timer));
 
       <template v-else-if="page==='行情中心'">
         <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
-          <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?x.quote.price+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
+          <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.name||x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?x.quote.price+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
         </section>
         <section class="panel"><h2>各数据源报价对照</h2><p class="muted">同一证券可能有不同报价时间；请同时核对来源与实际报价时间，不要只看价格数值。</p><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>数据源</th><th>价格</th><th>币种</th><th>实际报价时间</th><th>获取时间</th><th>质量</th></tr></thead><tbody><tr v-for="x in sourceQuotes" :key="x.market+x.symbol+x.source_id"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source_name}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
-        <section class="panel"><h2>已保存主报价</h2><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>价格</th><th>币种</th><th>数据源</th><th>实际报价时间</th><th>获取时间</th><th>质量</th></tr></thead><tbody><tr v-for="x in quotes" :key="x.market+x.symbol"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.source}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
+        <section class="panel"><h2>已保存主报价</h2><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>价格</th><th>币种</th><th>数据源</th><th>实际报价时间</th><th>获取时间</th><th>质量</th></tr></thead><tbody><tr v-for="x in quotes" :key="x.market+x.symbol"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{sourceConfigs.find(s=>s.id===x.source)?.name||x.source}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
       </template>
 
       <template v-else-if="page==='数据源管理'">
@@ -381,7 +381,7 @@ onUnmounted(()=>clearInterval(timer));
             </div>
           </div>
         </section>
-        <section class="panel"><h2>数据源使用说明</h2><ul class="source-notes"><li>每个市场分别配置数据源，A股、港股、美股和汇率互不混用。</li><li>采集时会保存每个成功数据源的独立报价；优先级数字越小，越先作为总览使用价格。</li><li>测试接口只验证样例证券，不会写入正式持仓价格。</li><li>如果某个数据源没有返回有效报价，会记录失败原因，不会把失败当作零价格。</li></ul></section>
+        <section class="panel"><h2>数据源使用说明</h2><ul class="source-notes"><li>每个市场分别配置数据源，A股、港股、美股和汇率互不混用。</li><li>采集时会保存每个成功数据源的独立报价；优先级数字越小越优先；采集时优先使用成功来源中优先级最高的一家，同时保留所有来源报价供对照。</li><li>测试接口只验证样例证券，不会写入正式持仓价格。</li><li>如果某个数据源没有返回有效报价，会记录失败原因，不会把失败当作零价格。</li></ul></section>
       </template>
 
       <template v-else-if="page==='行情日志'">
