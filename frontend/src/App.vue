@@ -115,7 +115,7 @@ function recognizeAssetSymbol(){
   }else if(/^\d{1,5}$/.test(raw)&&assetForm.value.market==='HK'){
     assetForm.value.symbol=raw.padStart(5,'0');assetForm.value.currency='HKD';
   }else if(assetForm.value.market==='US'){
-    assetForm.value.symbol=raw;
+    assetForm.value.symbol=raw.replace(/\.US$/,'');
     assetForm.value.currency='USD';
   }
 }
@@ -130,6 +130,7 @@ function clearAssetForm(){
 }
 async function saveAsset(){
   try {
+    recognizeAssetSymbol();
     const body={...assetForm.value};
     await api(editingId.value?'assets/'+editingId.value:'assets',editingId.value?'PUT':'POST',body);
     clearAssetForm(); await loadPage(); setMessage('资产已保存');
@@ -176,7 +177,7 @@ async function deleteSnapshot(day){
 async function refreshQuotes(){
   if(loading.value)return;
   loading.value=true;setMessage('正在更新行情，本次最多处理6个证券或汇率');
-  try {const result=await api('refresh','POST');await loadPage();setMessage('本批采集成功 '+result.filter(x=>x.ok).length+'/'+result.length+'；失败项目保留旧报价');}
+  try {const result=await api('refresh','POST');await loadPage();setMessage('本批采集成功 '+result.filter(x=>x.ok).length+'/'+result.length+'；'+result.filter(x=>!x.ok).map(x=>x.symbol+': '+(x.error||'数据源均失败，请查看行情日志')).join('；'));}
   catch(e){setMessage(errorText(e));}
   finally{loading.value=false;}
 }
