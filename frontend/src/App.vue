@@ -19,6 +19,9 @@ const quotes = ref([]);
 const logs = ref([]);
 const trades = ref([]);
 const dividends = ref([]);
+const transfers = ref([]);
+const performance = ref(null);
+const transferForm = ref({from_asset_id:'',to_asset_id:'',day:new Date().toISOString().slice(0,10),amount:'',fee:'0',note:''});
 const tradeForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),side:'BUY',quantity:'',price:'',fee:'0',note:''});
 const dividendForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),gross_amount:'',tax_amount:'0',note:''});
 const editingId = ref('');
@@ -27,7 +30,7 @@ const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''
 const settingForm = ref({year_start:''});
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
-const menus = ['资产总览','资产管理','账户汇总','交易记录','分红记录','资金流水','资产快照','行情中心','行情日志','系统设置'];
+const menus = ['资产总览','资产管理','账户汇总','交易记录','分红记录','现金划转','收益分析','资金流水','资产快照','行情中心','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
@@ -72,6 +75,8 @@ async function loadPage(){
     else if(page.value==='行情日志') logs.value=await api('logs');
     else if(page.value==='交易记录') { assets.value=await api('assets'); trades.value=await api('trades'); if(!tradeForm.value.asset_id&&assets.value.length)tradeForm.value.asset_id=assets.value[0].id; }
     else if(page.value==='分红记录') { assets.value=await api('assets'); dividends.value=await api('dividends'); if(!dividendForm.value.asset_id&&assets.value.length)dividendForm.value.asset_id=assets.value[0].id; }
+    else if(page.value==='现金划转') { assets.value=await api('assets'); transfers.value=await api('cash-transfers'); }
+    else if(page.value==='收益分析') performance.value=await api('performance');
   } catch(e){setMessage(errorText(e));}
   finally {loading.value=false;}
 }
@@ -100,11 +105,15 @@ async function deleteAsset(id){
   catch(e){setMessage(errorText(e));}
 }
 async function saveTrade(){
-  try {const result=await api('trades','POST',tradeForm.value);trades.value=await api('trades');assets.value=await api('assets');tradeForm.value={...tradeForm.value,quantity:'',price:'',fee:'0',note:''};setMessage('交易已登记；最新持仓 '+result.quantity+'，加权成本 '+result.average_cost+'，本次已实现盈亏 '+result.realized_pnl);}
+  try {const result=await api('trades','POST',tradeForm.value);trades.value=await api('trades');assets.value=await api('assets');tradeForm.value={...tradeForm.value,quantity:'',price:'',fee:'0',note:''};setMessage('交易已登记；最新持仓 '+result.quantity+'，加权成本 '+result.average_cost+'，现金余额 '+result.cash_balance+'，本次已实现盈亏 '+result.realized_pnl);}
   catch(e){setMessage(errorText(e));}
 }
 async function saveDividend(){
-  try {const result=await api('dividends','POST',dividendForm.value);dividends.value=await api('dividends');dividendForm.value={...dividendForm.value,gross_amount:'',tax_amount:'0',note:''};setMessage('分红已登记；税后到账 '+result.net);}
+  try {const result=await api('dividends','POST',dividendForm.value);dividends.value=await api('dividends');dividendForm.value={...dividendForm.value,gross_amount:'',tax_amount:'0',note:''};setMessage('分红已登记；税后到账 '+result.net+'，现金余额 '+result.cash_balance);}
+  catch(e){setMessage(errorText(e));}
+}
+async function saveTransfer(){
+  try {const result=await api('cash-transfers','POST',transferForm.value);transfers.value=await api('cash-transfers');assets.value=await api('assets');transferForm.value={...transferForm.value,amount:'',fee:'0',note:''};setMessage('划转成功；转出余额 '+result.from_balance+'，转入余额 '+result.to_balance);}
   catch(e){setMessage(errorText(e));}
 }
 async function saveFlow(){
@@ -236,8 +245,8 @@ onUnmounted(()=>clearInterval(timer));
             <div class="form-actions"><button>登记交易</button></div>
           </form>
         </section>
-        <section class="panel"><h2>交易历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>日期</th><th>资产</th><th>方向</th><th>数量</th><th>成交价</th><th>手续费</th><th>已实现盈亏</th><th>备注</th></tr></thead><tbody>
-          <tr v-for="x in trades" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.side==='BUY'?'买入':'卖出'}}</td><td>{{x.quantity}}</td><td>{{x.price}} {{x.currency}}</td><td>{{x.fee}}</td><td>{{x.realized_pnl}}</td><td>{{x.note}}</td></tr>
+        <section class="panel"><h2>交易历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>日期</th><th>资产</th><th>方向</th><th>数量</th><th>成交价</th><th>手续费</th><th>已实现盈亏</th><th>现金变动</th><th>备注</th></tr></thead><tbody>
+          <tr v-for="x in trades" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.side==='BUY'?'买入':'卖出'}}</td><td>{{x.quantity}}</td><td>{{x.price}} {{x.currency}}</td><td>{{x.fee}}</td><td>{{x.realized_pnl}}</td><td>{{x.cash_change}}</td><td>{{x.note}}</td></tr>
         </tbody></table></div></section>
       </template>
 
@@ -255,6 +264,30 @@ onUnmounted(()=>clearInterval(timer));
         <section class="panel"><h2>分红历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>到账日期</th><th>资产</th><th>币种</th><th>税前金额</th><th>税费</th><th>税后到账</th><th>备注</th></tr></thead><tbody>
           <tr v-for="x in dividends" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.currency}}</td><td>{{x.gross_amount}}</td><td>{{x.tax_amount}}</td><td>{{x.net_amount}}</td><td>{{x.note}}</td></tr>
         </tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='现金划转'">
+        <section class="panel"><h2>现金账户之间划转</h2><p class="muted">只支持相同币种的现金账户。账户内部转账不会被计入投资收益；手续费计入转出金额。</p>
+          <form class="form-grid" @submit.prevent="saveTransfer">
+            <label>转出账户<select v-model="transferForm.from_asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>a.market==='CASH')" :key="x.id" :value="x.id">{{x.account}} · {{x.name}}（{{x.currency}} {{x.quantity}}）</option></select></label>
+            <label>转入账户<select v-model="transferForm.to_asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>a.market==='CASH'&&a.currency===assets.find(z=>z.id===transferForm.from_asset_id)?.currency&&a.id!==transferForm.from_asset_id)" :key="x.id" :value="x.id">{{x.account}} · {{x.name}}（{{x.currency}}）</option></select></label>
+            <label>日期<input v-model="transferForm.day" type="date" required></label>
+            <label>划转金额<input v-model="transferForm.amount" inputmode="decimal" required></label>
+            <label>手续费<input v-model="transferForm.fee" inputmode="decimal" required></label>
+            <label class="wide">备注<input v-model="transferForm.note" maxlength="200"></label>
+            <div class="form-actions"><button>确认划转</button></div>
+          </form>
+        </section>
+        <section class="panel"><h2>划转历史</h2><div class="table-wrap"><table><thead><tr><th>日期</th><th>转出</th><th>转入</th><th>币种</th><th>金额</th><th>手续费</th><th>备注</th></tr></thead><tbody><tr v-for="x in transfers" :key="x.id"><td>{{x.day}}</td><td>{{x.from_name}}</td><td>{{x.to_name}}</td><td>{{x.currency}}</td><td>{{x.amount}}</td><td>{{x.fee}}</td><td>{{x.note}}</td></tr></tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='收益分析'">
+        <template v-if="performance">
+          <section class="panel"><h2>已实现盈亏（按币种）</h2><div class="table-wrap"><table><thead><tr><th>币种</th><th>累计已实现盈亏</th><th>卖出笔数</th></tr></thead><tbody><tr v-for="x in performance.realized" :key="x.currency"><td>{{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{x.count}}</td></tr></tbody></table></div></section>
+          <section class="panel"><h2>累计分红（按币种）</h2><div class="table-wrap"><table><thead><tr><th>币种</th><th>税前分红</th><th>税费</th><th>税后到账</th><th>笔数</th></tr></thead><tbody><tr v-for="x in performance.dividends" :key="x.currency"><td>{{x.currency}}</td><td>{{amount(x.gross)}}</td><td>{{amount(x.tax)}}</td><td>{{amount(x.net)}}</td><td>{{x.count}}</td></tr></tbody></table></div></section>
+          <section class="panel"><h2>每月分红</h2><div class="table-wrap"><table><thead><tr><th>月份</th><th>币种</th><th>税后分红</th></tr></thead><tbody><tr v-for="x in performance.monthly_dividends" :key="x.month+x.currency"><td>{{x.month}}</td><td>{{x.currency}}</td><td>{{amount(x.net)}}</td></tr></tbody></table></div></section>
+          <p class="footnote">收益统计按原币种分组，不混合相加不同货币；当前为账本已登记部分，不等于完整总收益。</p>
+        </template>
       </template>
 
       <template v-else-if="page==='资金流水'">
