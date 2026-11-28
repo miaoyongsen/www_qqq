@@ -35,3 +35,25 @@ test('quote session derives from the quote timestamp, not current time',()=>{
   assert.equal(quoteSession('US','2026-01-05T22:00:00Z'),'after_hours');
   assert.equal(quoteSession('FX','2026-01-05T00:00:00Z'),'daily_reference');
 });
+
+const holidayRows=[
+  {market:'CN',day:'2026-10-02',name:'国庆节',kind:'closed',close_minute:null},
+  {market:'HK',day:'2026-12-25',name:'圣诞节',kind:'closed',close_minute:null},
+  {market:'US',day:'2026-11-26',name:'Thanksgiving Day',kind:'closed',close_minute:null},
+  {market:'US',day:'2026-11-27',name:'Day after Thanksgiving',kind:'early_close',close_minute:780}
+];
+
+test('maintained exchange holidays override weekday session hours',()=>{
+  assert.equal(marketClock('CN',Date.parse('2026-10-02T02:00:00Z'),holidayRows).state,'holiday');
+  assert.equal(marketClock('HK',Date.parse('2026-12-25T02:00:00Z'),holidayRows).state,'holiday');
+  assert.equal(marketClock('US',Date.parse('2026-11-26T15:00:00Z'),holidayRows).state,'holiday');
+});
+
+test('US early-close calendar overrides normal close time',()=>{
+  assert.equal(marketClock('US',Date.parse('2026-11-27T17:00:00Z'),holidayRows).state,'regular');
+  assert.equal(marketClock('US',Date.parse('2026-11-27T19:00:00Z'),holidayRows).state,'early_close');
+});
+
+test('quote session does not call official holiday timestamps regular trading',()=>{
+  assert.equal(quoteSession('CN','2026-10-02T02:00:00Z',holidayRows),'outside_session');
+});
