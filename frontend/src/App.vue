@@ -44,7 +44,7 @@ const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
 const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','交易日历','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
-const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值'}[v]||v||'未知');
+const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',early_close:'提前收市',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值'}[v]||v||'未知');
 const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',holiday:'节假日休市',early_close:'提前收市',daily_reference:'每日参考汇率'}[v]||v||'未知');
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
@@ -256,8 +256,8 @@ onUnmounted(()=>clearInterval(timer));
           </template>
           <section v-else class="panel">
             <div class="panel-heading"><h2>资产明细</h2><span class="muted">报价时段按报价时间识别；市场状态按各交易所当地时钟推断</span></div>
-            <div class="table-wrap"><table><thead><tr><th>账户</th><th>资产</th><th>市场</th><th>数量</th><th>价格</th><th>币种</th><th>人民币市值</th><th>持仓盈亏</th><th>报价时间</th><th>报价状态</th></tr></thead>
-              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td><td><span v-if="x.quote_stale||x.fx_stale" class="bad">{{x.fx_stale?'汇率过期':'行情过期'}}</span><span v-else>{{sessionLabel(x.quote_status)}}</span><small v-if="x.market_clock">{{marketStateLabel(x.market_clock.state)}} · {{x.market_clock.local_time}}</small></td></tr></tbody>
+            <div class="table-wrap"><table><thead><tr><th>账户</th><th>资产</th><th>市场</th><th>数量</th><th>价格</th><th>币种</th><th>人民币市值</th><th>持仓盈亏</th><th>报价时间</th><th>报价年龄</th><th>报价状态</th></tr></thead>
+              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td><td>{{x.quote_age_minutes==null?'—':x.quote_age_minutes<60?x.quote_age_minutes+' 分钟':Math.floor(x.quote_age_minutes/60)+' 小时'}}</td><td><span v-if="x.quote_stale||x.fx_stale" class="bad">{{x.fx_stale?'汇率过期':'行情过期'}}</span><span v-else>{{sessionLabel(x.quote_status)}}</span><small v-if="x.market_clock">{{marketStateLabel(x.market_clock.state)}} · {{x.market_clock.local_time}}</small></td></tr></tbody>
             </table></div>
           </section>
           <p class="footnote">行情可能存在延迟；免费数据源不保证实时性。当前版本用于资产记录与估值核对，不用于交易执行。</p>
