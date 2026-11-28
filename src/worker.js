@@ -1,5 +1,5 @@
 import {decimal,value,total,money,pnl} from './finance.js';
-import {validateTrade,validateDividend} from './ledger.js';
+import {validateTrade,validateDividend,cashForTrade,cashForDividend,cashTransfer} from './ledger.js';
 import {probe,refresh} from './market.js';
 const json=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}});
 const day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
@@ -34,10 +34,8 @@ if(p==='/api/trades'&&m==='POST'){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('交易日期无效');
  const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency=?",a.account,a.currency);
  if(cashRows.length!==1)throw Error(cashRows.length?'同一账户和币种存在多个现金资产，请先整理':'请先在同一账户创建对应币种的现金资产');
- const cash=cashRows[0],gross=decimal(t.quantity).times(decimal(t.price)),fee=decimal(t.fee);
- const cashChange=t.side==='BUY'?gross.plus(fee).negated():gross.minus(fee);
- const nextCash=decimal(cash.quantity).plus(cashChange);
- if(nextCash.lt(0))throw Error('现金余额不足，交易未登记');
+ const cash=cashRows[0],movement=cashForTrade(t.quantity,t.price,t.fee,t.side,cash.quantity);
+ const cashChange=decimal(movement.change),nextCash=decimal(movement.balance);
  const cashVersion=Number(cash.version||0),assetVersion=Number(a.version||0);
  const note=String(x.note||'').slice(0,200);
  await env.DB.batch([
@@ -57,7 +55,7 @@ if(p==='/api/dividends'&&m==='POST'){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('分红到账日期无效');
  const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency=?",a.account,a.currency);
  if(cashRows.length!==1)throw Error(cashRows.length?'同一账户和币种存在多个现金资产，请先整理':'请先在同一账户创建对应币种的现金资产');
- const cash=cashRows[0],nextCash=decimal(cash.quantity).plus(d.net),cashVersion=Number(cash.version||0),assetVersion=Number(a.version||0),id=crypto.randomUUID();
+ const cash=cashRows[0],movement=cashForDividend(d.net,cash.quantity),nextCash=decimal(movement.balance),cashVersion=Number(cash.version||0),assetVersion=Number(a.version||0),id=crypto.randomUUID();
  await env.DB.batch([
   env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(nextCash.toFixed(),cash.id,cashVersion,cash.quantity,a.id,assetVersion),
   env.DB.prepare('INSERT INTO dividends(id,asset_id,day,currency,gross_amount,tax_amount,net_amount,note,created_at,cash_asset_id,asset_version_after,cash_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,a.currency,d.gross,d.tax,d.net,String(x.note||'').slice(0,200),new Date().toISOString(),cash.id,assetVersion,cashVersion+1)
@@ -69,8 +67,7 @@ if(p==='/api/cash-transfers'&&m==='POST'){
  const x=await req.json(),from=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.from_asset_id||'')).first(),to=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.to_asset_id||'')).first();
  if(!from||!to||from.id===to.id)throw Error('请选择两个不同的现金账户');
  if(from.market!=='CASH'||to.market!=='CASH'||from.currency!==to.currency)throw Error('仅支持相同币种的现金账户之间划转');
- const amount=decimal(String(x.amount)),fee=decimal(String(x.fee??'0')),nextFrom=decimal(from.quantity).minus(amount).minus(fee),nextTo=decimal(to.quantity).plus(amount),dayValue=String(x.day||'');
- if(amount.lte(0)||fee.lt(0)||nextFrom.lt(0))throw Error('划转金额必须大于0、手续费不能为负且转出余额充足');
+ const amount=decimal(String(x.amount)),fee=decimal(String(x.fee??'0')),movement=cashTransfer(amount.toFixed(),fee.toFixed(),from.quantity,to.quantity),nextFrom=decimal(movement.from),nextTo=decimal(movement.to),dayValue=String(x.day||'');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('划转日期无效');
  const fv=Number(from.version||0),tv=Number(to.version||0),id=crypto.randomUUID();
  await env.DB.batch([
