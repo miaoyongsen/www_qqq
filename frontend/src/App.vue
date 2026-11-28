@@ -17,13 +17,17 @@ const flows = ref([]);
 const snapshots = ref([]);
 const quotes = ref([]);
 const logs = ref([]);
+const trades = ref([]);
+const dividends = ref([]);
+const tradeForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),side:'BUY',quantity:'',price:'',fee:'0',note:''});
+const dividendForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),gross_amount:'',tax_amount:'0',note:''});
 const editingId = ref('');
 const assetForm = ref({name:'',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1'});
 const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''});
 const settingForm = ref({year_start:''});
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
-const menus = ['资产总览','资产管理','账户汇总','资金流水','资产快照','行情中心','行情日志','系统设置'];
+const menus = ['资产总览','资产管理','账户汇总','交易记录','分红记录','资金流水','资产快照','行情中心','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
@@ -66,6 +70,8 @@ async function loadPage(){
     else if(page.value==='资产快照') snapshots.value=await api('snapshots');
     else if(page.value==='行情中心') quotes.value=await api('quotes');
     else if(page.value==='行情日志') logs.value=await api('logs');
+    else if(page.value==='交易记录') { assets.value=await api('assets'); trades.value=await api('trades'); if(!tradeForm.value.asset_id&&assets.value.length)tradeForm.value.asset_id=assets.value[0].id; }
+    else if(page.value==='分红记录') { assets.value=await api('assets'); dividends.value=await api('dividends'); if(!dividendForm.value.asset_id&&assets.value.length)dividendForm.value.asset_id=assets.value[0].id; }
   } catch(e){setMessage(errorText(e));}
   finally {loading.value=false;}
 }
@@ -91,6 +97,14 @@ async function saveAsset(){
 async function deleteAsset(id){
   if(!confirm('确定删除这项资产？')) return;
   try {await api('assets/'+id,'DELETE');await loadPage();setMessage('已删除');}
+  catch(e){setMessage(errorText(e));}
+}
+async function saveTrade(){
+  try {const result=await api('trades','POST',tradeForm.value);trades.value=await api('trades');assets.value=await api('assets');tradeForm.value={...tradeForm.value,quantity:'',price:'',fee:'0',note:''};setMessage('交易已登记；最新持仓 '+result.quantity+'，加权成本 '+result.average_cost+'，本次已实现盈亏 '+result.realized_pnl);}
+  catch(e){setMessage(errorText(e));}
+}
+async function saveDividend(){
+  try {const result=await api('dividends','POST',dividendForm.value);dividends.value=await api('dividends');dividendForm.value={...dividendForm.value,gross_amount:'',tax_amount:'0',note:''};setMessage('分红已登记；税后到账 '+result.net);}
   catch(e){setMessage(errorText(e));}
 }
 async function saveFlow(){
@@ -206,6 +220,40 @@ onUnmounted(()=>clearInterval(timer));
         </section>
         <section class="panel"><h2>已有资产</h2><div class="table-wrap"><table><thead><tr><th>名称</th><th>账户</th><th>市场</th><th>代码</th><th>数量</th><th>操作</th></tr></thead><tbody>
           <tr v-for="x in assets" :key="x.id"><td>{{x.name}}</td><td>{{x.account}}</td><td>{{x.market}}</td><td>{{x.symbol||'—'}}</td><td>{{amount(x.quantity)}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
+        </tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='交易记录'">
+        <section class="panel"><h2>登记证券交易</h2><p class="muted">买入按含手续费成本加权计算；卖出按当前加权平均成本计算已实现盈亏。原有资产持仓作为期初持仓保留。</p>
+          <form class="form-grid" @submit.prevent="saveTrade">
+            <label>证券资产<select v-model="tradeForm.asset_id" required><option v-for="x in assets.filter(a=>['CN','HK','US'].includes(a.market))" :key="x.id" :value="x.id">{{x.name}} · {{x.symbol}}（{{x.quantity}}股）</option></select></label>
+            <label>交易日期<input v-model="tradeForm.day" type="date" required></label>
+            <label>方向<select v-model="tradeForm.side"><option value="BUY">买入</option><option value="SELL">卖出</option></select></label>
+            <label>成交数量<input v-model="tradeForm.quantity" inputmode="decimal" required></label>
+            <label>成交单价<input v-model="tradeForm.price" inputmode="decimal" required></label>
+            <label>手续费<input v-model="tradeForm.fee" inputmode="decimal" required></label>
+            <label class="wide">备注<input v-model="tradeForm.note" maxlength="200"></label>
+            <div class="form-actions"><button>登记交易</button></div>
+          </form>
+        </section>
+        <section class="panel"><h2>交易历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>日期</th><th>资产</th><th>方向</th><th>数量</th><th>成交价</th><th>手续费</th><th>已实现盈亏</th><th>备注</th></tr></thead><tbody>
+          <tr v-for="x in trades" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.side==='BUY'?'买入':'卖出'}}</td><td>{{x.quantity}}</td><td>{{x.price}} {{x.currency}}</td><td>{{x.fee}}</td><td>{{x.realized_pnl}}</td><td>{{x.note}}</td></tr>
+        </tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='分红记录'">
+        <section class="panel"><h2>登记现金分红</h2><p class="muted">记录税前分红、税费和税后到账。分红单独统计，不会自动增加证券持仓或现金余额，避免重复计算资产。</p>
+          <form class="form-grid" @submit.prevent="saveDividend">
+            <label>证券资产<select v-model="dividendForm.asset_id" required><option v-for="x in assets.filter(a=>['CN','HK','US'].includes(a.market))" :key="x.id" :value="x.id">{{x.name}} · {{x.symbol}}</option></select></label>
+            <label>到账日期<input v-model="dividendForm.day" type="date" required></label>
+            <label>税前分红金额<input v-model="dividendForm.gross_amount" inputmode="decimal" required></label>
+            <label>税费<input v-model="dividendForm.tax_amount" inputmode="decimal" required></label>
+            <label class="wide">备注<input v-model="dividendForm.note" maxlength="200" placeholder="例如每股派息、派息批次"></label>
+            <div class="form-actions"><button>登记分红</button></div>
+          </form>
+        </section>
+        <section class="panel"><h2>分红历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>到账日期</th><th>资产</th><th>币种</th><th>税前金额</th><th>税费</th><th>税后到账</th><th>备注</th></tr></thead><tbody>
+          <tr v-for="x in dividends" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.currency}}</td><td>{{x.gross_amount}}</td><td>{{x.tax_amount}}</td><td>{{x.net_amount}}</td><td>{{x.note}}</td></tr>
         </tbody></table></div></section>
       </template>
 
