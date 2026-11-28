@@ -104,9 +104,11 @@ export async function refresh(a,env){
   await env.DB.prepare('INSERT INTO market_logs(market,symbol,source,ok,detail,created_at) VALUES(?,?,?,?,?,?)').bind(a.market,a.symbol,r.config.id,+r.ok,r.ok?'报价 '+r.quote.quoted_at:r.error,stamp()).run();
   if(r.ok){const q=r.quote;await env.DB.prepare('INSERT INTO source_quotes(market,symbol,source_id,source_name,currency,price,quoted_at,fetched_at,quality) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol,source_id) DO UPDATE SET source_name=excluded.source_name,currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,quality=excluded.quality WHERE excluded.quoted_at>=source_quotes.quoted_at').bind(q.market,q.symbol,r.config.id,r.config.name,q.currency,q.price,q.quoted_at,q.fetched_at,q.quality).run()}
  }
- const valid=results.filter(r=>r.ok).sort((a,b)=>a.config.priority-b.config.priority||b.quote.quoted_at.localeCompare(a.quote.quoted_at));
+ const valid=results.filter(r=>r.ok);
  if(!valid.length)return false;
- const q=valid[0].quote;
+ const latest=Math.max(...valid.map(r=>Date.parse(r.quote.quoted_at))),near=valid.filter(r=>latest-Date.parse(r.quote.quoted_at)<=15*60000).sort((a,b)=>a.config.priority-b.config.priority);
+ const selected=near[0]||valid.sort((a,b)=>Date.parse(b.quote.quoted_at)-Date.parse(a.quote.quoted_at))[0];
+ const q=selected.quote;
  await env.DB.prepare('INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol) DO UPDATE SET currency=excluded.currency,price=excluded.price,quoted_at=excluded.quoted_at,fetched_at=excluded.fetched_at,source=excluded.source,quality=excluded.quality WHERE excluded.quoted_at>=quotes.quoted_at OR excluded.source<>quotes.source').bind(q.market,q.symbol,q.currency,q.price,q.quoted_at,q.fetched_at,q.source,q.quality).run();
  return true;
 }
