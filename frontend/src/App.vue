@@ -32,6 +32,8 @@ const marketHolidayForm = ref({market:'CN',day:'',name:'',kind:'closed',close_ti
 const sourceTestResults = ref({});
 const allocation = ref(null);
 const returnsData = ref(null);
+const returnsCalendar = ref([]);
+const calendarMonth = ref(new Date().toISOString().slice(0,7));
 const returnsPeriod = ref('ytd');
 const transferForm = ref({from_asset_id:'',to_asset_id:'',day:new Date().toISOString().slice(0,10),amount:'',fee:'0',note:''});
 const tradeForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),side:'BUY',quantity:'',price:'',fee:'0',note:''});
@@ -42,7 +44,7 @@ const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''
 const settingForm = ref({year_start:''});
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
-const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','交易日历','行情日志','系统设置'];
+const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益日历','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','交易日历','行情日志','系统设置'];
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',early_close:'提前收市',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值'}[v]||v||'未知');
 const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',holiday:'节假日休市',early_close:'提前收市',daily_reference:'每日参考汇率'}[v]||v||'未知');
@@ -95,6 +97,7 @@ async function loadPage(){
     else if(page.value==='分红计划') { assets.value=await api('assets'); dividendEvents.value=await api('dividend-events'); if(!dividendEventForm.value.asset_id&&assets.value.length)dividendEventForm.value.asset_id=assets.value.find(a=>['CN','HK','US'].includes(a.market))?.id||''; }
     else if(page.value==='现金划转') { assets.value=await api('assets'); transfers.value=await api('cash-transfers'); }
     else if(page.value==='收益分析') performance.value=await api('performance');
+    else if(page.value==='收益日历') returnsCalendar.value=(await api('returns-calendar?month='+calendarMonth.value)).days;
     else if(page.value==='收益率分析') returnsData.value=await api('returns?period='+returnsPeriod.value);
     else if(page.value==='资产配置分析') allocation.value=await api('allocation');
   } catch(e){setMessage(errorText(e));}
@@ -177,6 +180,7 @@ async function refreshQuotes(){
   catch(e){setMessage(errorText(e));}
   finally{loading.value=false;}
 }
+async function changeCalendarMonth(){try{returnsCalendar.value=(await api('returns-calendar?month='+calendarMonth.value)).days;}catch(e){setMessage(errorText(e));}}
 async function changeReturnsPeriod(){
   try {returnsData.value=await api('returns?period='+returnsPeriod.value);}
   catch(e){setMessage(errorText(e));}
@@ -308,7 +312,16 @@ onUnmounted(()=>clearInterval(timer));
         </template>
       </template>
 
-      <template v-else-if="page==='收益率分析'">
+      <template v-else-if="page==='收益日历'">
+        <section class="panel"><div class="panel-heading"><h2>收益事件日历</h2><label>月份<input v-model="calendarMonth" type="month" @change="changeCalendarMonth"></label></div>
+          <p class="muted">按实际登记日期展示已到账分红、卖出已实现盈亏、外部资金流水和当日资产快照。没有登记的事件不会推算或补造。</p>
+          <div v-if="returnsCalendar.length" class="table-wrap"><table><thead><tr><th>日期</th><th>分红到账</th><th>已实现盈亏</th><th>外部资金流</th><th>资产快照</th></tr></thead><tbody>
+            <tr v-for="x in returnsCalendar" :key="x.day"><td>{{x.day}}</td><td><div v-for="d in x.dividends" :key="d.name+d.currency">{{d.name}}：{{d.net_amount}} {{d.currency}}</div><span v-if="!x.dividends.length">—</span></td><td><div v-for="t in x.realized" :key="t.name+t.currency">{{t.name}}：{{t.realized_pnl}} {{t.currency}}</div><span v-if="!x.realized.length">—</span></td><td><div v-for="f in x.flows" :key="f.note+f.amount">{{f.amount}} CNY · {{f.note}}</div><span v-if="!x.flows.length">—</span></td><td>{{x.snapshot??'—'}}</td></tr>
+          </tbody></table></div><p v-else class="muted">本月暂无已登记收益事件或资产快照。</p>
+        </section>
+      </template>
+
+<template v-else-if="page==='收益率分析'">
         <section class="panel"><div class="panel-heading"><h2>组合收益率</h2><select v-model="returnsPeriod" @change="changeReturnsPeriod"><option value="ytd">今年以来</option><option value="1y">近一年</option><option value="all">全部历史</option></select></div>
           <template v-if="returnsData?.available">
             <div class="summary-grid return-grid"><article class="summary-card"><span>Modified Dietz 收益率</span><strong>{{returnsData.modified_dietz_pct===null?'—':returnsData.modified_dietz_pct+'%'}}</strong><small>资金流加权估算，非严格日频 TWRR</small></article><article class="summary-card"><span>XIRR 资金加权年化收益率</span><strong>{{returnsData.xirr_pct===null?'—':returnsData.xirr_pct+'%'}}</strong><small>根据外部现金流日期估算年化回报</small></article><article class="summary-card"><span>区间净外部资金流</span><strong>{{amount(returnsData.external_flows)}}</strong><small>{{returnsData.flow_count}} 笔外部流水</small></article></div>
