@@ -1,8 +1,8 @@
 import {decimal} from './finance.js';
 import {quoteSession} from './market-calendar.js';
 const stamp=()=>new Date().toISOString();
-const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken','coinpaprika','coingecko','binance_public','okx_public']);
-const markets=new Set(['CN','HK','US','FX','CRYPTO','GOLD']);
+const adapters=new Set(['tencent','eastmoney','yahoo','alpaca','frankfurter','sina','stooq','coinbase','kraken','coinpaprika','coingecko','binance_public','okx_public','fund_nav']);
+const markets=new Set(['CN','HK','US','FX','CRYPTO','GOLD','FUND']);
 const blockedHost=h=>h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h.startsWith('[')||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^169\.254\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='0.0.0.0';
 export function validateSourceConfig(x){
  const id=String(x.id||'').trim(),name=String(x.name||'').trim(),market=String(x.market||''),adapter=String(x.adapter||''),url_template=String(x.url_template||'').trim(),priority=Number(x.priority);
@@ -15,6 +15,7 @@ export function validateSourceConfig(x){
  if(!Number.isInteger(priority)||priority<1||priority>999)throw Error('优先级必须为 1 到 999');
  if(adapter==='alpaca'&&u.hostname!=='data.alpaca.markets')throw Error('Alpaca 数据源只能使用官方 data.alpaca.markets 域名，避免 API 密钥泄露');
  if(['coinbase','kraken','coinpaprika','coingecko','binance_public'].includes(adapter)&&market!=='CRYPTO')throw Error('数字货币适配器仅支持数字货币');
+ if(adapter==='fund_nav'&&market!=='FUND')throw Error('基金净值适配器仅支持场外基金');
  if(adapter==='stooq'&&market!=='US')throw Error('Stooq 适配器仅支持美股');
  if(adapter==='sina'&&!['CN','US'].includes(market))throw Error('新浪适配器仅支持 A 股和美股');
  if(adapter==='frankfurter'&&market!=='FX')throw Error('Frankfurter 适配器仅支持汇率');
@@ -45,6 +46,8 @@ export function symbols(a){
  }else if(a.market==='US'){
   if(!/^[A-Z0-9.=^-]{1,20}$/.test(s))throw Error('美股/数字货币/商品代码格式错误');
   sina='gb_'+s.toLowerCase();secid='105.'+s;
+ }else if(a.market==='FUND'){
+ if(!/^\d{6}$/.test(s))throw Error('基金代码必须为六位数字');
  }else if(a.market==='GOLD'){
  if(s!=='AU9999')throw Error('黄金仅支持 AU9999 现货基准');secid='118.AU9999';
  }else if(a.market==='CRYPTO'){
@@ -96,6 +99,12 @@ async function parse(config,a,env){
   const q=j[id];if(!q?.last_updated_at)throw Error('CoinGecko 缺少报价时间');return make(a,q.usd,q.last_updated_at*1000,config.name,'continuous');
  }
  const url=endpoint(config,a);
+ if(adapter==='fund_nav'){
+ const j=await (await get(url,{Referer:'https://fund.eastmoney.com/'})).json();
+ const q=j?.Data?.LSJZList?.[0];
+ if(!q||!/^\d{4}-\d{2}-\d{2}$/.test(q.FSRQ||'')||!Number.isFinite(Number(q.DWJZ))||Number(q.DWJZ)<=0)throw Error('基金未返回有效单位净值');
+ return make(a,q.DWJZ,q.FSRQ+'T00:00:00+08:00',config.name,'daily_nav',j.Data.LSJZList[1]?.DWJZ);
+ }
  if(adapter==='okx_public'){
  const j=await (await get(url)).json(),q=j.data?.[0];
  if(j.code!=='0'||q?.instType!=='SPOT'||q.instId!==symbols(a).symbol+'-USDT')throw Error('OKX 现货交易对或响应无效');
