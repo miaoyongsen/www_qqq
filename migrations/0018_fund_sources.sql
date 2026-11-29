@@ -1,0 +1,1 @@
+INSERT OR IGNORE INTO market_source_configs(id,name,market,adapter,url_template,enabled,priority,updated_at) VALUES ('eastmoney_fund_nav','天天基金（公布单位净值）','FUND','fund_nav','https://api.fund.eastmoney.com/f10/lsjz?fundCode={symbol}&pageIndex=1&pageSize=2',1,10,datetime('now'));
