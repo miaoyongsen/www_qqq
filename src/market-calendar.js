@@ -6,6 +6,7 @@ function parts(value,zone){
 }
 const minutes=p=>p.hour*60+p.minute;
 export function marketClock(market,now=Date.now(),holidays=[]){
+ if(market==='FUND')return {market,timezone:'Asia/Shanghai',state:'daily_nav',label:'每日公布净值',local_time:parts(now,'Asia/Shanghai').time,calendar_note:'以基金公布的净值日期为准，QDII可能延迟'};
  if(market==='GOLD')return {market,timezone:'Asia/Shanghai',state:'gold_reference',label:'黄金现货参考',local_time:parts(now,'Asia/Shanghai').time,calendar_note:'以实际报价时间为准，未推断黄金开休市'};
  if(market==='CRYPTO')return {market,timezone:'UTC',state:'continuous',label:'全天交易',local_time:new Date(now).toISOString(),calendar_note:'数字货币全天交易，交易平台可能维护'};
  if(market==='FX')return {market,timezone:'UTC',state:'daily_reference',label:'每日参考汇率',local_time:new Date(now).toISOString(),calendar_note:'工作日参考汇率；不是实时外汇报价'};
@@ -32,6 +33,7 @@ export function marketClock(market,now=Date.now(),holidays=[]){
  return {market,timezone:zone,state,label,local_time:p.time,weekday:p.weekday,local_date:p.date,holiday_name:holiday?.name||null,calendar_note:'仅识别交易日历中已维护的节假日/提前收市记录；未维护年份、临时休市及个股停牌仍需核验'};
 }
 export function quoteSession(market,quotedAt,holidays=[]){
+ if(market==='FUND')return 'daily_nav';
  if(market==='GOLD')return 'gold_reference';
  if(market==='CRYPTO')return 'continuous';
  if(market==='FX')return 'daily_reference';
