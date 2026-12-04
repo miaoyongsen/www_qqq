@@ -48,25 +48,14 @@ export function cashTransfer(amount, fee, fromBalance, toBalance) {
   return {from:from.minus(a).minus(f).toFixed(),to:to.plus(a).toFixed()};
 }
 
-export function marginBuySettlement(quantity, price, fee, cashBalance, loanBalance) {
-  const q=decimal(String(quantity)),p=decimal(String(price)),f=decimal(String(fee));
-  const cash=decimal(String(cashBalance)),loan=decimal(String(loanBalance));
-  if(q.lte(0)||p.lte(0)||f.lt(0)||cash.lt(0)||loan.lt(0)) throw Error('融资买入参数无效');
-  const total=q.times(p).plus(f),cashUsed=total.lt(cash)?total:cash;
-  const borrow=total.minus(cashUsed),nextCash=cash.minus(cashUsed),nextLoan=loan.plus(borrow);
-  return {cashChange:nextCash.minus(cash).toFixed(),cashBalance:nextCash.toFixed(),loanChange:borrow.toFixed(),loanBalance:nextLoan.toFixed()};
-}
-
-export function marginSellSettlement(quantity, price, fee, cashBalance, loanBalance) {
-  const q=decimal(String(quantity)),p=decimal(String(price)),f=decimal(String(fee));
-  const cash=decimal(String(cashBalance)),loan=decimal(String(loanBalance));
-  if(q.lte(0)||p.lte(0)||f.lt(0)||cash.lt(0)||loan.lt(0)) throw Error('融资卖出参数无效');
-  const proceeds=q.times(p).minus(f);
-  if(proceeds.gte(0)) {
-    const repay=proceeds.lt(loan)?proceeds:loan;
-    const cashRemainder=proceeds.minus(repay);
-    return {cashChange:cashRemainder.toFixed(),cashBalance:cash.plus(cashRemainder).toFixed(),loanChange:repay.negated().toFixed(),loanBalance:loan.minus(repay).toFixed()};
-  }
-  const borrow=proceeds.negated();
-  return {cashChange:'0',cashBalance:cash.toFixed(),loanChange:borrow.toFixed(),loanBalance:loan.plus(borrow).toFixed()};
+export function positionEquity(marketValue, costBasis, financingAmount='0') {
+  const market=decimal(String(marketValue));
+  const cost=decimal(String(costBasis));
+  const financing=decimal(String(financingAmount));
+  if(financing.lt(0)) throw Error('融资金额不能为负');
+  const netValue=market.minus(financing);
+  const ownCapital=cost.minus(financing);
+  const profit=market.minus(cost);
+  const returnPct=ownCapital.gt(0)?profit.div(ownCapital).times(100).toFixed(2):null;
+  return {netValue:netValue.toFixed(),ownCapital:ownCapital.toFixed(),profit:profit.toFixed(),returnPct};
 }
