@@ -183,11 +183,27 @@ if(p==='/api/trades'&&m==='POST'){
  await env.DB.batch([
   env.DB.prepare('UPDATE assets SET quantity=?,cost=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND cost=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=? AND quantity=?)').bind(t.nextQuantity,t.nextCost,a.id,assetVersion,a.quantity,a.cost,cash.id,cashVersion,cash.quantity),
   env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(nextCash.toFixed(),cash.id,cashVersion,cash.quantity,a.id,assetVersion+1),
-  env.DB.prepare('INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at,cash_asset_id,cash_change,asset_version_after,cash_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,t.side,t.quantity,t.price,t.fee,t.realized,note,created,cash.id,cashChange.toFixed(),assetVersion+1,cashVersion+1)
+  env.DB.prepare('INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at,cash_asset_id,cash_change,asset_version_after,cash_version_after,before_quantity,before_cost,before_cash_quantity) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,t.side,t.quantity,t.price,t.fee,t.realized,note,created,cash.id,cashChange.toFixed(),assetVersion+1,cashVersion+1,a.quantity,a.cost,cash.quantity),
+  fundChangeStatement(env,{day:dayValue,created_at:created,action:'录入',category:'证券交易',entity_id:a.id,entity_name:a.name,account:a.account,currency:a.currency,amount_before:cash.quantity,amount_after:nextCash.toFixed(),amount_delta:cashChange.toFixed(),quantity_before:cash.quantity,quantity_after:nextCash.toFixed(),description:(t.side==='BUY'?'买入 ':'卖出 ')+t.quantity+' 股，成交价 '+t.price+'，手续费 '+t.fee+'；现金账户 '+cash.name,reference_id:id})
  ]);
  return json({id,quantity:t.nextQuantity,average_cost:t.nextCost,realized_pnl:t.realized,cash_balance:nextCash.toFixed(),cash_change:cashChange.toFixed()},201);
 }
 if(p==='/api/trades'&&m==='GET')return json(await rows(env.DB,'SELECT t.*,a.name asset_name,a.symbol,a.currency,ca.name cash_asset_name FROM trades t JOIN assets a ON a.id=t.asset_id LEFT JOIN assets ca ON ca.id=t.cash_asset_id ORDER BY t.day DESC,t.created_at DESC LIMIT 2000'));
+if(p.startsWith('/api/trades/')&&m==='DELETE'){
+ const id=p.split('/').pop(),t=await env.DB.prepare('SELECT * FROM trades WHERE id=?').bind(id).first();if(!t)throw Error('交易记录不存在');
+ if(t.before_quantity===null||t.before_cost===null||t.before_cash_quantity===null)throw Error('该历史交易没有删除恢复基准，不能安全删除');
+ const a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(t.asset_id).first(),cash=t.cash_asset_id?await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(t.cash_asset_id).first():null;
+ if(!a||!cash)throw Error('交易关联资产或现金账户不存在');
+ if(Number(a.version||0)!==Number(t.asset_version_after)||Number(cash.version||0)!==Number(t.cash_version_after))throw Error('该交易之后已有其他资产操作，不能直接删除；请保留记录并通过新交易调整');
+ const reverse=decimal(t.cash_change||'0').negated().toFixed();
+ await env.DB.batch([
+  env.DB.prepare('UPDATE assets SET quantity=?,cost=?,version=version+1 WHERE id=? AND version=?').bind(t.before_quantity,t.before_cost,a.id,a.version),
+  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=?').bind(t.before_cash_quantity,cash.id,cash.version),
+  fundChangeStatement(env,{day:day(),action:'删除',category:'证券交易',entity_id:a.id,entity_name:a.name,account:a.account,currency:a.currency,amount_before:cash.quantity,amount_after:t.before_cash_quantity,amount_delta:reverse,quantity_before:cash.quantity,quantity_after:t.before_cash_quantity,description:'删除交易并恢复录入前的持仓成本及现金余额；原交易日 '+t.day,reference_id:id}),
+  env.DB.prepare('DELETE FROM trades WHERE id=?').bind(id)
+ ]);
+ return json({ok:true});
+}
 if(p==='/api/dividend-events'&&m==='GET')return json(await rows(env.DB,'SELECT e.*,a.name asset_name,a.symbol,a.quantity current_quantity FROM dividend_events e JOIN assets a ON a.id=e.asset_id ORDER BY e.pay_date DESC,e.ex_date DESC'));
 if(p==='/api/dividend-events'&&m==='POST'){
  const x=await req.json(),a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.asset_id||'')).first();if(!a||!['CN','HK','US'].includes(a.market))throw Error('请选择有效的证券资产');
@@ -204,6 +220,19 @@ if(p.startsWith('/api/dividend-events/')&&m==='PUT'){
  const result=await env.DB.prepare('UPDATE dividend_events SET status=? WHERE id=?').bind(status,id).run();if(!result.meta?.changes)throw Error('分红计划不存在');return json({ok:true});
 }
 if(p==='/api/dividends'&&m==='GET')return json(await rows(env.DB,'SELECT d.*,a.name asset_name,a.symbol,ca.name cash_asset_name FROM dividends d JOIN assets a ON a.id=d.asset_id LEFT JOIN assets ca ON ca.id=d.cash_asset_id ORDER BY d.day DESC,d.created_at DESC LIMIT 2000'));
+if(p.startsWith('/api/dividends/')&&m==='DELETE'){
+ const id=p.split('/').pop(),d=await env.DB.prepare('SELECT * FROM dividends WHERE id=?').bind(id).first();if(!d)throw Error('分红记录不存在');
+ if(!d.cash_asset_id||d.cash_version_after===null)throw Error('该历史分红没有现金恢复基准，不能安全删除');
+ const cash=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(d.cash_asset_id).first();if(!cash)throw Error('关联现金账户不存在');
+ if(Number(cash.version||0)!==Number(d.cash_version_after))throw Error('分红之后现金账户已有其他操作，不能直接删除');
+ const next=decimal(cash.quantity).minus(decimal(d.net_amount));if(next.lt(0))throw Error('恢复分红后现金余额将为负数，拒绝删除');
+ await env.DB.batch([
+  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=?').bind(next.toFixed(),cash.id,cash.version),
+  fundChangeStatement(env,{action:'删除',category:'现金分红',entity_id:d.asset_id,entity_name:'现金分红',account:cash.account,currency:d.currency,amount_before:cash.quantity,amount_after:next.toFixed(),amount_delta:decimal(d.net_amount).negated().toFixed(),quantity_before:cash.quantity,quantity_after:next.toFixed(),description:'删除分红记录并冲回税后到账金额 '+d.net_amount,reference_id:id}),
+  env.DB.prepare('DELETE FROM dividends WHERE id=?').bind(id)
+ ]);
+ return json({ok:true});
+}
 if(p==='/api/dividends'&&m==='POST'){
  const x=await req.json(),a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.asset_id||'')).first();
  if(!a)throw Error('找不到对应资产');
@@ -215,11 +244,26 @@ if(p==='/api/dividends'&&m==='POST'){
  const cash=cashRows[0],movement=cashForDividend(d.net,cash.quantity),nextCash=decimal(movement.balance),cashVersion=Number(cash.version||0),assetVersion=Number(a.version||0),id=crypto.randomUUID();
  await env.DB.batch([
   env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(nextCash.toFixed(),cash.id,cashVersion,cash.quantity,a.id,assetVersion),
-  env.DB.prepare('INSERT INTO dividends(id,asset_id,day,currency,gross_amount,tax_amount,net_amount,note,created_at,cash_asset_id,asset_version_after,cash_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,a.currency,d.gross,d.tax,d.net,String(x.note||'').slice(0,200),new Date().toISOString(),cash.id,assetVersion,cashVersion+1)
+  env.DB.prepare('INSERT INTO dividends(id,asset_id,day,currency,gross_amount,tax_amount,net_amount,note,created_at,cash_asset_id,asset_version_after,cash_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,a.currency,d.gross,d.tax,d.net,String(x.note||'').slice(0,200),new Date().toISOString(),cash.id,assetVersion,cashVersion+1),
+  fundChangeStatement(env,{day:dayValue,action:'录入',category:'现金分红',entity_id:a.id,entity_name:a.name,account:a.account,currency:a.currency,amount_before:cash.quantity,amount_after:nextCash.toFixed(),amount_delta:d.net,quantity_before:cash.quantity,quantity_after:nextCash.toFixed(),description:'现金分红到账；税前 '+d.gross+'，税费 '+d.tax+'，税后 '+d.net,reference_id:id})
  ]);
  return json({id,...d,cash_balance:nextCash.toFixed()},201);
 }
 if(p==='/api/cash-transfers'&&m==='GET')return json(await rows(env.DB,'SELECT t.*,f.name from_name,to_a.name to_name FROM cash_transfers t JOIN assets f ON f.id=t.from_asset_id JOIN assets to_a ON to_a.id=t.to_asset_id ORDER BY t.day DESC,t.created_at DESC LIMIT 2000'));
+if(p.startsWith('/api/cash-transfers/')&&m==='DELETE'){
+ const id=p.split('/').pop(),t=await env.DB.prepare('SELECT * FROM cash_transfers WHERE id=?').bind(id).first();if(!t)throw Error('划转记录不存在');
+ const from=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(t.from_asset_id).first(),to=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(t.to_asset_id).first();if(!from||!to)throw Error('划转账户不存在');
+ if(Number(from.version||0)!==Number(t.from_version_after)||Number(to.version||0)!==Number(t.to_version_after))throw Error('划转之后账户已有其他操作，不能直接删除');
+ const nextFrom=decimal(from.quantity).plus(decimal(t.amount)).plus(decimal(t.fee)),nextTo=decimal(to.quantity).minus(decimal(t.amount));if(nextTo.lt(0))throw Error('恢复划转后转入账户余额将为负数，拒绝删除');
+ const beforeTotal=decimal(from.quantity).plus(decimal(to.quantity)),afterTotal=nextFrom.plus(nextTo);
+ await env.DB.batch([
+  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=?').bind(nextFrom.toFixed(),from.id,from.version),
+  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=?').bind(nextTo.toFixed(),to.id,to.version),
+  fundChangeStatement(env,{action:'删除',category:'账户划转',entity_id:from.id,entity_name:from.name+' → '+to.name,account:from.account+' → '+to.account,currency:t.currency,amount_before:beforeTotal.toFixed(),amount_after:afterTotal.toFixed(),amount_delta:afterTotal.minus(beforeTotal).toFixed(),quantity_before:from.quantity,quantity_after:nextFrom.toFixed(),description:'删除内部划转并恢复转出/转入账户余额；原划转金额 '+t.amount+'，手续费 '+t.fee,reference_id:id}),
+  env.DB.prepare('DELETE FROM cash_transfers WHERE id=?').bind(id)
+ ]);
+ return json({ok:true});
+}
 if(p==='/api/cash-transfers'&&m==='POST'){
  const x=await req.json(),from=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.from_asset_id||'')).first(),to=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.to_asset_id||'')).first();
  if(!from||!to||from.id===to.id)throw Error('请选择两个不同的现金账户');
@@ -230,7 +274,8 @@ if(p==='/api/cash-transfers'&&m==='POST'){
  await env.DB.batch([
   env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=? AND quantity=?)').bind(nextFrom.toFixed(),from.id,fv,from.quantity,to.id,tv,to.quantity),
   env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(nextTo.toFixed(),to.id,tv,to.quantity,from.id,fv+1),
-  env.DB.prepare('INSERT INTO cash_transfers(id,day,from_asset_id,to_asset_id,currency,amount,fee,note,created_at,from_version_after,to_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,dayValue,from.id,to.id,from.currency,amount.toFixed(),fee.toFixed(),String(x.note||'').slice(0,200),new Date().toISOString(),fv+1,tv+1)
+  env.DB.prepare('INSERT INTO cash_transfers(id,day,from_asset_id,to_asset_id,currency,amount,fee,note,created_at,from_version_after,to_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,dayValue,from.id,to.id,from.currency,amount.toFixed(),fee.toFixed(),String(x.note||'').slice(0,200),new Date().toISOString(),fv+1,tv+1),
+  fundChangeStatement(env,{day:dayValue,action:'录入',category:'账户划转',entity_id:from.id,entity_name:from.name+' → '+to.name,account:from.account+' → '+to.account,currency:from.currency,amount_before:decimal(from.quantity).plus(decimal(to.quantity)).toFixed(),amount_after:nextFrom.plus(nextTo).toFixed(),amount_delta:nextFrom.plus(nextTo).minus(decimal(from.quantity).plus(decimal(to.quantity))).toFixed(),quantity_before:from.quantity,quantity_after:nextFrom.toFixed(),description:'内部划转 '+amount.toFixed()+'；手续费 '+fee.toFixed()+'；转入账户余额 '+nextTo.toFixed(),reference_id:id})
  ]);
  return json({id,from_balance:nextFrom.toFixed(),to_balance:nextTo.toFixed()},201);
 }
@@ -273,7 +318,24 @@ if(p==='/api/performance'&&m==='GET'){
  return json({realized,dividends,monthly_dividends});
 }
 if(p==='/api/flows'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM flows ORDER BY day DESC'));
-if(p==='/api/flows'&&m==='POST'){const x=await req.json();if(!/^\d{4}-\d{2}-\d{2}$/.test(x.day))throw Error('无效日期');await env.DB.prepare('INSERT INTO flows VALUES(?,?,?,?)').bind(crypto.randomUUID(),x.day,decimal(x.amount).toFixed(),String(x.note||'').slice(0,200)).run();return json({ok:true})}
+if(p==='/api/fund-changes'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM fund_changes ORDER BY day DESC,created_at DESC LIMIT 3000'));
+if(p==='/api/flows'&&m==='POST'){
+ const x=await req.json();if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(x.day)||Number.isNaN(Date.parse(x.day+'T00:00:00Z')))throw Error('无效日期');
+ const id=crypto.randomUUID(),amount=decimal(x.amount).toFixed(),note=String(x.note||'').slice(0,200),created=new Date().toISOString();
+ await env.DB.batch([
+  env.DB.prepare('INSERT INTO flows VALUES(?,?,?,?)').bind(id,x.day,amount,note),
+  fundChangeStatement(env,{day:x.day,created_at:created,action:'录入',category:'外部资金流',entity_id:id,entity_name:'外部资金流',currency:'CNY',amount_after:amount,amount_delta:amount,description:note||'手动登记外部入金/出金',reference_id:id})
+ ]);
+ return json({ok:true,id},201)
+}
+if(p.startsWith('/api/flows/')&&m==='DELETE'){
+ const id=p.split('/').pop(),x=await env.DB.prepare('SELECT * FROM flows WHERE id=?').bind(id).first();if(!x)throw Error('资金流水不存在');
+ await env.DB.batch([
+  fundChangeStatement(env,{day:day(),action:'删除',category:'外部资金流',entity_id:id,entity_name:'外部资金流',currency:'CNY',amount_before:x.amount,amount_after:'0',amount_delta:decimal(x.amount).negated().toFixed(),description:'删除外部资金流记录；原记录日期 '+x.day+'；'+x.note,reference_id:id}),
+  env.DB.prepare('DELETE FROM flows WHERE id=?').bind(id)
+ ]);
+ return json({ok:true});
+}
 if(p==='/api/settings'&&m==='GET'){const y=u.searchParams.get('year')||day().slice(0,4);const configured=await rows(env.DB,"SELECT key,value FROM settings WHERE key LIKE 'year_start:%' ORDER BY key DESC");return json({...await annualBaseline(env,y),configured:configured.map(x=>({year:x.key.slice(11),year_start:x.value}))})}
 if(p==='/api/settings'&&m==='POST'){const x=await req.json(),y=String(x.year||day().slice(0,4));await annualBaseline(env,y);const key='year_start:'+y,raw=String(x.year_start??'').trim();if(!raw)await env.DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();else {const value=decimal(raw);await env.DB.prepare("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key,value.toFixed()).run()}return json({ok:true,...await annualBaseline(env,y)})}
 if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','snapshots','flows','trades','dividends','cash_transfers','dividend_events','market_holidays','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
