@@ -28,8 +28,9 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue({"trades", "dividends", "cash_transfers", "market_source_configs", "source_quotes", "dividend_events", "fund_changes", "margin_accounts", "margin_transactions"}.issubset(tables))
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(assets)")}
         self.assertIn("version", columns)
+        self.assertIn("financed_amount", columns)
         trade_columns = {r[1] for r in self.db.execute("PRAGMA table_info(trades)")}
-        self.assertTrue({"before_quantity", "before_cost", "before_cash_quantity", "margin_account_id", "loan_asset_id", "loan_change", "before_loan_quantity", "loan_version_after"}.issubset(trade_columns))
+        self.assertTrue({"before_quantity", "before_cost", "before_cash_quantity", "margin_account_id", "loan_asset_id", "loan_change", "before_loan_quantity", "loan_version_after", "before_financed_amount"}.issubset(trade_columns))
         self.assertIn("asset_type", columns)
         self.assertIn("sector", columns)
         quote_columns = {r[1] for r in self.db.execute("PRAGMA table_info(quotes)")}
@@ -48,6 +49,33 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT close_minute FROM market_holidays WHERE market='US' AND day='2026-11-27'").fetchone()[0], 780)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM market_holidays WHERE market='HK' AND day LIKE '2027-%'").fetchone()[0], 13)
         self.assertEqual(self.db.execute("SELECT kind FROM market_holidays WHERE market='US' AND day='2027-11-26'").fetchone()[0], "early_close")
+
+    def test_financing_amount_is_only_allowed_for_us_security_and_etf(self):
+        self.db.execute(
+            "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,sector,asset_type,financed_amount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("us1", "QQQM", "US", "QQQM", "USD", "10", "250", "Broker", None, "ETF", "场内ETF", "500"),
+        )
+        self.assertEqual(self.db.execute("SELECT financed_amount FROM assets WHERE id='us1'").fetchone()[0], "500")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,sector,asset_type,financed_amount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("cn1", "A股", "CN", "SH600900", "CNY", "10", "10", "Broker", None, "银行", "证券", "100"),
+            )
+
+    def test_trade_delete_guard_includes_financed_amount(self):
+        self.db.executemany(
+            "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,sector,asset_type,version,financed_amount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                ("us2", "QQQM", "US", "QQQM", "USD", "15", "100", "Broker", None, "ETF", "场内ETF", 1, "100"),
+                ("usd_cash", "USD Cash", "CASH", "", "USD", "400", "0", "Broker", "1", "现金", "现金", 1, "0"),
+            ],
+        )
+        self.db.execute(
+            "INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at,cash_asset_id,cash_change,asset_version_after,cash_version_after,before_quantity,before_cost,before_cash_quantity,before_financed_amount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("financed-trade", "us2", "2026-12-05", "BUY", "5", "100", "0", "0", "", "now", "usd_cash", "-500", 1, 1, "10", "100", "900", "0"),
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM trades WHERE id='financed-trade'")
 
     def test_margin_account_and_principal_ledger_are_created_without_interest_columns(self):
         margin_columns = {r[1] for r in self.db.execute("PRAGMA table_info(margin_accounts)")}
