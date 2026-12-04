@@ -28,6 +28,7 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue({"trades", "dividends", "cash_transfers", "market_source_configs", "source_quotes", "dividend_events", "fund_changes", "margin_accounts", "margin_transactions"}.issubset(tables))
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(assets)")}
         self.assertIn("version", columns)
+        self.assertIn("margin_principal", columns)
         trade_columns = {r[1] for r in self.db.execute("PRAGMA table_info(trades)")}
         self.assertTrue({"before_quantity", "before_cost", "before_cash_quantity", "margin_account_id", "loan_asset_id", "loan_change", "before_loan_quantity", "loan_version_after"}.issubset(trade_columns))
         self.assertIn("asset_type", columns)
@@ -48,6 +49,20 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT close_minute FROM market_holidays WHERE market='US' AND day='2026-11-27'").fetchone()[0], 780)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM market_holidays WHERE market='HK' AND day LIKE '2027-%'").fetchone()[0], 13)
         self.assertEqual(self.db.execute("SELECT kind FROM market_holidays WHERE market='US' AND day='2027-11-26'").fetchone()[0], "early_close")
+
+    def test_asset_financing_defaults_to_zero_and_is_stored_per_position(self):
+        self.db.execute(
+            "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,version) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            ("us", "QQQM", "US", "QQQM", "USD", "70", "251.06", "Broker", None, 0),
+        )
+        self.db.execute(
+            "UPDATE assets SET margin_principal=? WHERE id=?",
+            ("5000", "us"),
+        )
+        row = self.db.execute("SELECT margin_principal FROM assets WHERE id='us'").fetchone()
+        self.assertEqual(row[0], "5000")
+        default_row = self.db.execute("SELECT margin_principal FROM assets WHERE id='stock'").fetchone()
+        self.assertEqual(default_row[0], "0")
 
     def test_margin_account_and_principal_ledger_are_created_without_interest_columns(self):
         margin_columns = {r[1] for r in self.db.execute("PRAGMA table_info(margin_accounts)")}
