@@ -520,7 +520,7 @@ onUnmounted(()=>clearInterval(timer));
           </form>
           <form v-else-if="fundEntryTab==='账户划转'" class="form-grid" @submit.prevent="saveTransfer">
             <label>转出账户<select v-model="transferForm.from_asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>a.market==='CASH'&&a.asset_type!=='负债')" :key="x.id" :value="x.id">{{x.account}} · {{x.name}}（{{x.currency}} {{x.quantity}}）</option></select></label>
-            <label>转入账户<select v-model="transferForm.to_asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>a.market==='CASH'&&a.currency===assets.find(z=>z.id===transferForm.from_asset_id)?.currency&&a.id!==transferForm.from_asset_id)" :key="x.id" :value="x.id">{{x.account}} · {{x.name}}（{{x.currency}}）</option></select></label>
+            <label>转入账户<select v-model="transferForm.to_asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>a.market==='CASH'&&a.asset_type!=='负债'&&a.currency===assets.find(z=>z.id===transferForm.from_asset_id)?.currency&&a.id!==transferForm.from_asset_id)" :key="x.id" :value="x.id">{{x.account}} · {{x.name}}（{{x.currency}}）</option></select></label>
             <label>日期<input v-model="transferForm.day" type="date" required></label>
             <label>划转金额<input v-model="transferForm.amount" inputmode="decimal" required></label>
             <label>手续费<input v-model="transferForm.fee" inputmode="decimal" required></label>
