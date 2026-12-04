@@ -138,7 +138,7 @@ const deletedFundRefs=computed(()=>new Set(fundChanges.value.filter(x=>x.action=
 function canDeleteFundChange(x){
  if(!x.reference_id||x.action==='删除'||deletedFundRefs.value.has(x.reference_id))return false;
  if(x.category==='证券交易'){const t=trades.value.find(v=>v.id===x.reference_id);return !!t&&t.before_quantity!==null&&t.before_cost!==null&&t.before_cash_quantity!==null;}
- if(x.category==='账户划转')return transfers.value.some(v=>v.id===x.reference_id);
+ if(x.category==='账户划转'){const t=transfers.value.find(v=>v.id===x.reference_id);return !!t&&t.from_version_after!==null&&t.to_version_after!==null;}
  if(x.category==='外部资金流')return flows.value.some(v=>v.id===x.reference_id);
  if(x.category==='现金分红'){const d=dividends.value.find(v=>v.id===x.reference_id);return !!d&&!!d.cash_asset_id&&d.cash_version_after!==null;}
  return false;
