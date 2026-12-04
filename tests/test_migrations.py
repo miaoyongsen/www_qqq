@@ -25,11 +25,11 @@ class MigrationTests(unittest.TestCase):
 
     def test_migrations_create_ledger_tables_and_version_column(self):
         tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertTrue({"trades", "dividends", "cash_transfers", "market_source_configs", "source_quotes", "dividend_events", "fund_changes"}.issubset(tables))
+        self.assertTrue({"trades", "dividends", "cash_transfers", "market_source_configs", "source_quotes", "dividend_events", "fund_changes", "margin_accounts", "margin_transactions"}.issubset(tables))
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(assets)")}
         self.assertIn("version", columns)
         trade_columns = {r[1] for r in self.db.execute("PRAGMA table_info(trades)")}
-        self.assertTrue({"before_quantity", "before_cost", "before_cash_quantity"}.issubset(trade_columns))
+        self.assertTrue({"before_quantity", "before_cost", "before_cash_quantity", "margin_account_id", "loan_asset_id", "loan_change", "before_loan_quantity", "loan_version_after"}.issubset(trade_columns))
         self.assertIn("asset_type", columns)
         self.assertIn("sector", columns)
         quote_columns = {r[1] for r in self.db.execute("PRAGMA table_info(quotes)")}
@@ -48,6 +48,29 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT close_minute FROM market_holidays WHERE market='US' AND day='2026-11-27'").fetchone()[0], 780)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM market_holidays WHERE market='HK' AND day LIKE '2027-%'").fetchone()[0], 13)
         self.assertEqual(self.db.execute("SELECT kind FROM market_holidays WHERE market='US' AND day='2027-11-26'").fetchone()[0], "early_close")
+
+    def test_margin_account_and_principal_ledger_are_created_without_interest_columns(self):
+        margin_columns = {r[1] for r in self.db.execute("PRAGMA table_info(margin_accounts)")}
+        transaction_columns = {r[1] for r in self.db.execute("PRAGMA table_info(margin_transactions)")}
+        self.assertTrue({"account_name", "broker_name", "cash_asset_id", "loan_asset_id", "currency", "enabled"}.issubset(margin_columns))
+        self.assertTrue({"type", "amount", "principal_before", "principal_after", "reference_id", "cash_asset_id", "loan_asset_id", "cash_version_after", "loan_version_after"}.issubset(transaction_columns))
+        self.assertNotIn("interest", " ".join(margin_columns).lower())
+        self.assertNotIn("interest", " ".join(transaction_columns).lower())
+
+    def test_margin_trade_guard_checks_loan_asset_version(self):
+        self.db.executemany("INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,version,asset_type) VALUES(?,?,?,?,?,?,?,?,?,?,?)", [("us_stock","QQQM","US","QQQM","USD","10","100","Margin","",1,"证券"),("usd_cash","USD Cash","CASH","","USD","0","0","Margin","1",1,"现金"),("usd_loan","券商融资负债","CASH","","USD","500","0","Margin","1",1,"负债")])
+        self.db.execute("INSERT INTO margin_accounts(id,account_name,broker_name,currency,cash_asset_id,loan_asset_id,enabled,created_at) VALUES(?,?,?,?,?,?,?,?)", ("ma1","Margin","Other","USD","usd_cash","usd_loan",1,"now"))
+        self.db.execute("INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at,cash_asset_id,cash_change,asset_version_after,cash_version_after,before_quantity,before_cost,before_cash_quantity,margin_account_id,loan_asset_id,loan_change,before_loan_quantity,loan_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", ("mt1","us_stock","2026-12-05","BUY","5","100","0","0","","now","usd_cash","0",1,1,"5","100","500","ma1","usd_loan","500","0",1))
+        self.db.commit()
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM trades WHERE id='mt1'").fetchone()[0], 1)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at,cash_asset_id,cash_change,asset_version_after,cash_version_after,before_quantity,before_cost,before_cash_quantity,margin_account_id,loan_asset_id,loan_change,before_loan_quantity,loan_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", ("mt2","us_stock","2026-12-05","BUY","1","100","0","0","","now","usd_cash","0",1,1,"10","100","0","ma1","usd_loan","100","500",9))
+
+    def test_margin_transaction_guard_checks_both_balances(self):
+        self.db.executemany("INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,version,asset_type) VALUES(?,?,?,?,?,?,?,?,?,?,?)", [("usd_cash2","USD Cash","CASH","","USD","100","0","Margin2","1",0,"现金"),("usd_loan2","券商融资负债","CASH","","USD","50","0","Margin2","1",0,"负债")])
+        self.db.execute("INSERT INTO margin_accounts(id,account_name,broker_name,currency,cash_asset_id,loan_asset_id,enabled,created_at) VALUES(?,?,?,?,?,?,?,?)", ("ma2","Margin2","Other","USD","usd_cash2","usd_loan2",1,"now"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO margin_transactions(id,margin_account_id,day,type,amount,principal_before,principal_after,reference_id,description,created_at,cash_asset_id,loan_asset_id,cash_version_after,loan_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", ("m2","ma2","2026-12-05","BORROW","100","50","150","m2","borrow","now","usd_cash2","usd_loan2",1,1))
 
     def test_fund_change_ledger_accepts_manual_adjustment(self):
         self.db.execute("INSERT INTO fund_changes(id,day,created_at,action,category,entity_name,currency,amount_before,amount_after,amount_delta,description) VALUES(?,?,?,?,?,?,?,?,?,?,?)", ("f1", "2026-12-04", "now", "手动调整", "资产金额调整", "Stock", "CNY", "100", "120", "20", "手动修改成本/数量；不含行情涨跌"))
