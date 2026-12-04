@@ -106,8 +106,8 @@ if(p==='/api/accounts'&&m==='GET'){
 
 
 if(p==='/api/margin-accounts'&&m==='GET'){
- const list=await rows(env.DB,'SELECT m.*,c.name cash_asset_name,c.quantity cash_balance,l.name loan_asset_name,l.quantity loan_principal FROM margin_accounts m JOIN assets c ON c.id=m.cash_asset_id JOIN assets l ON l.id=m.loan_asset_id ORDER BY m.account_name');
- const result=[];for(const x of list){const positions=await rows(env.DB,"SELECT id,name,symbol,quantity,cost FROM assets WHERE account=? AND market='US' AND currency='USD' AND COALESCE(asset_type,'证券')<>'负债' ORDER BY name",x.account_name);result.push({...x,positions})}
+ const list=await rows(env.DB,'SELECT m.*,c.name cash_asset_name,c.quantity cash_balance,l.name loan_asset_name,l.quantity loan_principal FROM margin_accounts m JOIN assets c ON c.id=m.cash_asset_id JOIN assets l ON l.id=m.loan_asset_id ORDER BY m.account_name'),v=await inventory(env);
+ const result=[];for(const x of list){const held=v.details.filter(a=>a.account===x.account_name&&a.market==='US'&&a.currency==='USD'&&a.asset_type!=='负债'),positions=held.map(a=>({id:a.id,name:a.name,symbol:a.symbol,quantity:a.quantity,cost:a.cost,price:a.price,quote_stale:a.quote_stale})),complete=held.every(a=>a.price!==null&&!a.quote_stale),positionValue=complete?money(total(held.map(a=>decimal(a.quantity).times(decimal(a.price))))):null,equity=positionValue===null?null:money(decimal(positionValue).plus(decimal(x.cash_balance)).minus(decimal(x.loan_principal))),leverage=equity!==null&&decimal(equity).gt(0)?decimal(positionValue).div(decimal(equity)).toFixed(2):null;result.push({...x,positions,position_market_value:positionValue,net_equity_usd:equity,leverage,valuation_complete:complete})}
  return json(result);
 }
 if(p==='/api/margin-accounts'&&m==='POST'){
