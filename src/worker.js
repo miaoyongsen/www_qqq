@@ -234,7 +234,7 @@ if(p==='/api/trades'&&m==='POST'){
  if(!a)throw Error('找不到对应资产');
  if(!['CN','HK','US'].includes(a.market))throw Error('现金或手动估值资产暂不支持证券交易录入');
  const t=validateTrade(x,a.quantity,a.cost),id=crypto.randomUUID(),created=new Date().toISOString(),dayValue=String(x.day||'');
- if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('交易日期无效');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('交易日期无效');
  const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency=? AND COALESCE(asset_type,'现金')<>'负债'",a.account,a.currency);
  if(cashRows.length!==1)throw Error(cashRows.length?'同一账户和币种存在多个现金资产，请先整理':'请先在同一账户创建对应币种的现金资产');
  const cash=cashRows[0],movement=cashForTrade(t.quantity,t.price,t.fee,t.side,cash.quantity);
