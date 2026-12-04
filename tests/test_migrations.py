@@ -50,6 +50,28 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM market_holidays WHERE market='HK' AND day LIKE '2027-%'").fetchone()[0], 13)
         self.assertEqual(self.db.execute("SELECT kind FROM market_holidays WHERE market='US' AND day='2027-11-26'").fetchone()[0], "early_close")
 
+    def test_cash_symbol_migration_clears_legacy_ticker_without_touching_crypto(self):
+        db = sqlite3.connect(":memory:")
+        try:
+            migrations = sorted((ROOT / "migrations").glob("*.sql"))
+            for migration in migrations:
+                if migration.name == "0024_clear_cash_asset_symbols.sql":
+                    continue
+                db.executescript(migration.read_text(encoding="utf-8"))
+            db.executemany(
+                "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,version) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                [
+                    ("legacy_cash", "余额", "CASH", "BTC", "CNY", "100", "0", "Broker", "1", 0),
+                    ("real_btc", "Bitcoin", "CRYPTO", "BTC", "USD", "1", "50000", "Wallet", None, 0),
+                ],
+            )
+            migration = ROOT / "migrations" / "0024_clear_cash_asset_symbols.sql"
+            db.executescript(migration.read_text(encoding="utf-8"))
+            self.assertEqual(db.execute("SELECT symbol FROM assets WHERE id='legacy_cash'").fetchone()[0], "")
+            self.assertEqual(db.execute("SELECT symbol FROM assets WHERE id='real_btc'").fetchone()[0], "BTC")
+        finally:
+            db.close()
+
     def test_asset_financing_defaults_to_zero_and_is_stored_per_position(self):
         self.db.execute(
             "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,version) VALUES(?,?,?,?,?,?,?,?,?,?)",
