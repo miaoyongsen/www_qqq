@@ -59,7 +59,7 @@ const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
 const menus = [
  {name:'资产总览',pages:['资产总览']},
- {name:'资产管理',pages:['资产管理','账户管理','账户汇总']},
+ {name:'资产管理',pages:['资产管理']},
  {name:'交易与流水',pages:['交易记录','现金划转','资金流水']},
  {name:'分红管理',pages:['分红记录','分红计划']},
  {name:'收益分析',pages:['收益分析','收益日历','收益率分析']},
@@ -106,7 +106,7 @@ async function loadPage(){
   loading.value=true; message.value='';
   try {
     if(page.value==='资产总览'||page.value==='账户汇总') data.value=await api('overview');
-    else if(page.value==='资产管理') assets.value=await api('assets');
+    else if(page.value==='资产管理') { const [a,b]=await Promise.all([api('overview'),api('accounts')]);data.value=a;assets.value=a.details;accounts.value=b; }
     else if(page.value==='账户管理') { assets.value=await api('assets'); accounts.value=await api('accounts'); }
     else if(page.value==='资金流水') flows.value=await api('flows');
     else if(page.value==='资产快照') snapshots.value=await api('snapshots');
@@ -127,7 +127,7 @@ async function loadPage(){
   finally {loading.value=false;}
 }
 async function go(name){
-  page.value=name; editingId.value=''; await loadPage();
+  page.value=name; closeAssetEditor(); await loadPage();
 }
 function recognizeAssetSymbol(){
   if(assetForm.value.market==='FUND'){assetForm.value.symbol=String(assetForm.value.symbol||'').trim();assetForm.value.currency='CNY';assetForm.value.asset_type='场外基金';return;}
@@ -146,7 +146,15 @@ function recognizeAssetSymbol(){
     assetForm.value.currency='USD';
   }
 }
+const expandedAccounts=ref([]);
+const assetEditorOpen=ref(false);
+function toggleAccount(name){expandedAccounts.value=expandedAccounts.value.includes(name)?expandedAccounts.value.filter(x=>x!==name):[...expandedAccounts.value,name];}
+function showAccount(name){if(!expandedAccounts.value.includes(name))toggleAccount(name);}
+function accountTotal(name){const a=accounts.value.find(x=>x.name===name);return a?.complete?amount(a.total_cny)+' CNY':'估值不完整';}
+function openAssetEditor(account){clearAssetForm();if(account)assetForm.value.account=account;assetEditorOpen.value=true;}
+function closeAssetEditor(){clearAssetForm();assetEditorOpen.value=false;}
 function editAsset(item){
+  assetEditorOpen.value=true;
   editingId.value=item.id;
   assetForm.value={name:item.name,asset_type:item.asset_type||'证券',account:item.account,market:item.market,symbol:item.symbol,currency:item.currency,quantity:item.quantity,cost:item.cost,manual_price:item.manual_price||'1',sector:item.sector||'未分类'};
   window.scrollTo({top:0,behavior:'smooth'});
@@ -160,7 +168,7 @@ async function saveAsset(){
     recognizeAssetSymbol();
     const body={...assetForm.value};
     await api(editingId.value?'assets/'+editingId.value:'assets',editingId.value?'PUT':'POST',body);
-    clearAssetForm(); await loadPage(); setMessage('资产已保存');
+    closeAssetEditor(); await loadPage(); showAccount(body.account); setMessage('资产已保存');
   } catch(e){setMessage(errorText(e));}
 }
 async function deleteAsset(id){
@@ -282,7 +290,7 @@ onUnmounted(()=>clearInterval(timer));
       <button v-for="item in menus" :key="item.name" :class="{active:activeMenu.name===item.name}" @click="go(item.pages.includes(page)?page:item.pages[0])">{{item.name}}</button>
     </aside>
     <main class="main">
-      <div class="page-heading"><h1>{{activeMenu.name}}</h1><button v-if="page==='资产总览'||page==='行情中心'" @click="refreshQuotes" :disabled="loading">{{loading?'处理中…':'更新行情'}}</button></div>
+      <div class="page-heading"><h1>{{activeMenu.name}}</h1><button v-if="page==='资产总览'||page==='资产管理'||page==='行情中心'" @click="refreshQuotes" :disabled="loading">{{loading?'处理中…':'更新行情'}}</button></div>
       <nav v-if="activeMenu.pages.length>1" class="section-tabs" aria-label="功能切换"><button v-for="tab in activeMenu.pages" :key="tab" type="button" :aria-pressed="page===tab" :class="{active:page===tab}" @click="go(tab)">{{tab}}</button></nav>
       <p v-if="message" class="notice" role="status">{{message}}</p>
       <div v-if="loading" class="loading">正在加载…</div>
@@ -313,7 +321,11 @@ onUnmounted(()=>clearInterval(timer));
       </template>
 
       <template v-else-if="page==='资产管理'">
-        <section class="panel">
+        <section class="panel"><div class="panel-heading"><h2>账户概览</h2><button @click="openAssetEditor()">新增资产</button></div>
+          <div class="account-grid"><button v-for="x in accounts" :key="x.name" type="button" class="account-card account-overview-button" @click="showAccount(x.name)"><b>{{x.name}}</b><strong>{{x.complete?amount(x.total_cny)+' CNY':'估值不完整'}}</strong><small>{{x.assets}} 项资产 · {{x.cash_assets}} 个现金账户</small><div v-for="cash in x.cash" :key="cash.id" class="cash-line"><span>{{cash.name}} · {{cash.currency}}</span><b>{{amount(cash.balance)}}</b></div></button></div>
+          <p v-if="!accounts.length" class="muted">暂无账户，新增资产时填写账户名称即可自动建立账户。</p>
+        </section>
+        <section v-if="assetEditorOpen" id="asset-editor" class="panel">
           <h2>{{editingId?'编辑资产':'新增资产'}}</h2><p class="muted">现金账户：市场选择「现金」，账户名称请与对应证券账户保持一致，币种也必须一致。买卖及分红会自动更新该现金余额。</p>
           <form class="form-grid" @submit.prevent="saveAsset">
             <label>资产名称<input v-model.trim="assetForm.name" required maxlength="100"></label>
@@ -326,12 +338,19 @@ onUnmounted(()=>clearInterval(timer));
             <label>持有数量 / 现金余额<input v-model="assetForm.quantity" inputmode="decimal" required></label>
             <label>单位成本<input v-model="assetForm.cost" inputmode="decimal" required></label>
             <label v-if="assetForm.market==='MANUAL'">手动单价<input v-model="assetForm.manual_price" inputmode="decimal" required></label>
-            <div class="form-actions"><button type="submit">{{editingId?'保存修改':'添加资产'}}</button><button v-if="editingId" type="button" class="secondary" @click="clearAssetForm">取消</button></div>
+            <div class="form-actions"><button type="submit">{{editingId?'保存修改':'添加资产'}}</button><button type="button" class="secondary" @click="closeAssetEditor">取消</button></div>
           </form>
         </section>
-        <section class="panel"><h2>已有资产</h2><div class="table-wrap"><table><thead><tr><th>名称</th><th>类别</th><th>账户</th><th>市场</th><th>代码</th><th>行业</th><th>数量</th><th>操作</th></tr></thead><tbody>
-          <tr v-for="x in assets" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.account}}</td><td>{{x.market}}</td><td>{{x.symbol||'—'}}</td><td>{{x.sector||'未分类'}}</td><td>{{amount(x.quantity)}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
-        </tbody></table></div></section>
+
+        <section class="panel"><div class="panel-heading"><h2>账户资产明细</h2><div class="account-actions"><button class="small secondary" @click="expandedAccounts=grouped.map(x=>x[0])">全部展开</button><button class="small secondary" @click="expandedAccounts=[]">全部收起</button></div></div>
+          <p class="muted">点击账户名称展开持仓；现金资产与证券账户同名且币种一致时可联动交易及分红。</p>
+          <div v-for="[account,items] in grouped" :key="account" class="account-detail">
+            <div class="account-detail-head"><button type="button" class="account-disclosure" :aria-expanded="expandedAccounts.includes(account)" @click="toggleAccount(account)"><span>{{expandedAccounts.includes(account)?'▾':'▸'}} {{account}}</span><small>{{items.length}} 项资产</small><strong>{{accountTotal(account)}}</strong></button><button class="small secondary" @click="openAssetEditor(account)">新增资产</button></div>
+            <div v-if="expandedAccounts.includes(account)" class="table-wrap"><table><thead><tr><th>资产名称</th><th>类别</th><th>市场 / 代码</th><th>行业</th><th>数量</th><th>价格 / 币种</th><th>人民币市值</th><th>持仓盈亏</th><th>操作</th></tr></thead><tbody>
+              <tr v-for="x in items" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.market}} · {{x.symbol||'—'}}</td><td>{{x.sector||'未分类'}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}} {{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
+            </tbody></table></div>
+          </div>
+        </section>
       </template>
 
       <template v-else-if="page==='资产配置分析'">
@@ -525,4 +544,8 @@ onUnmounted(()=>clearInterval(timer));
 .section-tabs button.active{background:#385671;color:#fff;border-color:#385671;opacity:1;font-weight:600}
 .section-tabs button:hover:not(.active){border-color:rgba(120,140,160,.4);opacity:1}
 @media(max-width:760px){.section-tabs{gap:5px;margin-bottom:10px;padding-bottom:8px}.section-tabs button{padding:8px 12px}}
+</style>
+
+<style scoped>
+.account-overview-button{text-align:left;color:inherit;cursor:pointer;background:transparent;white-space:normal;min-width:0}.account-overview-button:hover{border-color:#6687a5}.account-detail{border:1px solid rgba(120,140,160,.25);border-radius:9px;margin-top:10px;overflow:hidden}.account-detail-head{display:flex;align-items:center;gap:8px;padding:6px 10px}.account-disclosure{display:flex;align-items:center;gap:12px;flex:1;min-width:0;text-align:left;background:transparent;color:inherit;padding:10px 2px}.account-disclosure strong{margin-left:auto;white-space:nowrap}.account-disclosure small{opacity:.7}.account-actions{display:flex;gap:6px}.account-detail .table-wrap{padding:0 10px 10px}@media(max-width:760px){.account-disclosure{flex-wrap:wrap;gap:6px}.account-disclosure strong{margin-left:0}.account-detail-head{flex-wrap:wrap}.account-actions{flex-wrap:wrap}}
 </style>
