@@ -71,7 +71,7 @@ const menus = [
 ];
 const activeMenu=computed(()=>menus.find(item=>item.pages.includes(page.value))||menus[0]);
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
-const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',early_close:'提前收市',daily_nav:'每日公布净值',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值'}[v]||v||'未知');
+const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',early_close:'提前收市',daily_nav:'每日公布净值',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值',deposit_accrual:'存款计息'}[v]||v||'未知');
 const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',holiday:'节假日休市',early_close:'提前收市',daily_nav:'每日公布净值',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率'}[v]||v||'未知');
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
