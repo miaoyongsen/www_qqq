@@ -458,6 +458,9 @@ onUnmounted(()=>clearInterval(timer));
               <b>{{x.broker_name}} · {{x.account_name}}</b>
               <div class="cash-line"><span>美元现金</span><strong>{{amount(x.cash_balance)}} USD</strong></div>
               <div class="cash-line"><span>融资本金</span><strong class="bad">{{amount(x.loan_principal)}} USD</strong></div>
+              <div class="cash-line"><span>美股持仓市值</span><strong>{{x.valuation_complete?amount(x.position_market_value)+' USD':'行情缺失或过期'}}</strong></div>
+              <div class="cash-line"><span>账户净资产</span><strong>{{amount(x.net_equity_usd)}} USD</strong></div>
+              <div class="cash-line"><span>实际杠杆</span><strong>{{x.leverage===null?'—':x.leverage+'x'}}</strong></div>
               <div class="cash-line"><span>美股持仓</span><strong>{{x.positions.length}} 项</strong></div>
               <div class="table-wrap" v-if="x.positions.length"><table><thead><tr><th>代码</th><th>名称</th><th>数量</th><th>单位成本</th></tr></thead><tbody><tr v-for="p in x.positions" :key="p.id"><td>{{p.symbol}}</td><td>{{p.name}}</td><td>{{amount(p.quantity)}}</td><td>{{amount(p.cost)}} USD</td></tr></tbody></table></div>
               <small>净资产自动纳入全站资产总览；行情估值仍使用行情中心报价。</small>
