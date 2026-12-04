@@ -218,11 +218,11 @@ async function deleteAsset(id){
 }
 
 async function saveTrade(){
-  try {const result=await api('trades','POST',tradeForm.value);await loadFundChangeData();tradeForm.value={...tradeForm.value,quantity:'',price:'',fee:'0',note:''};setMessage('交易已登记；最新持仓 '+result.quantity+'，加权成本 '+result.average_cost+'，现金余额 '+result.cash_balance+'，本次已实现盈亏 '+result.realized_pnl);}
+  try {const result=await api('trades','POST',tradeForm.value);await loadFundChangeData();tradeForm.value={...tradeForm.value,quantity:'',price:'',fee:'0',note:''};setMessage('交易已登记；最新持仓 '+quantityText(result.quantity)+'，加权成本 '+amount(result.average_cost)+'，现金余额 '+amount(result.cash_balance)+'，本次已实现盈亏 '+amount(result.realized_pnl));}
   catch(e){setMessage(errorText(e));}
 }
 async function saveDividendEvent(){
-  try {const result=await api('dividend-events','POST',dividendEventForm.value);dividendEvents.value=await api('dividend-events');dividendEventForm.value={...dividendEventForm.value,per_share:'',note:''};setMessage('分红计划已登记；按登记时持仓 '+result.expected_shares+' 股，预计税前分红 '+result.expected_gross+' '+result.currency);}
+  try {const result=await api('dividend-events','POST',dividendEventForm.value);dividendEvents.value=await api('dividend-events');dividendEventForm.value={...dividendEventForm.value,per_share:'',note:''};setMessage('分红计划已登记；按登记时持仓 '+quantityText(result.expected_shares)+' 股，预计税前分红 '+amount(result.expected_gross)+' '+result.currency);}
   catch(e){setMessage(errorText(e));}
 }
 async function setDividendEventStatus(item,status){
@@ -230,7 +230,7 @@ async function setDividendEventStatus(item,status){
   catch(e){setMessage(errorText(e));}
 }
 async function saveDividend(){
-  try {const result=await api('dividends','POST',dividendForm.value);dividends.value=await api('dividends');fundChanges.value=await api('fund-changes');dividendForm.value={...dividendForm.value,gross_amount:'',tax_amount:'0',note:''};setMessage('分红已登记；税后到账 '+result.net+'，现金余额 '+result.cash_balance);}
+  try {const result=await api('dividends','POST',dividendForm.value);dividends.value=await api('dividends');fundChanges.value=await api('fund-changes');dividendForm.value={...dividendForm.value,gross_amount:'',tax_amount:'0',note:''};setMessage('分红已登记；税后到账 '+amount(result.net)+'，现金余额 '+amount(result.cash_balance));}
   catch(e){setMessage(errorText(e));}
 }
 async function saveTransfer(){
