@@ -4,4 +4,4 @@ export function decimal(v){if(typeof v!=='string'||!(/^-?\d+(\.\d+)?$/).test(v)|
 export function value(quantity,price,rate='1'){return decimal(quantity).times(decimal(price)).times(decimal(rate))}
 export function total(values){return values.reduce((a,b)=>a.plus(b),new Decimal(0))}
 export function pnl(current,previous,flows=[]){return decimal(current).minus(decimal(previous)).minus(total(flows.map(decimal)))}
-export function money(v){return v.toFixed(2)}
+export function money(v){return v.toFixed(4)}
