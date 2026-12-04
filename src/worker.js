@@ -29,7 +29,14 @@ async function snapshot(env,d=day(),mode='manual',results=[]){
  const saved=await env.DB.prepare('SELECT day,total,daily_pnl,capture_mode FROM snapshots WHERE day=?').bind(d).first();return saved?{ok:true,...saved}:{ok:false,error:'快照已删除'};
 }
 async function dailyCapture(env){const d=day(),local=new Date(Date.now()+28800000).toISOString().slice(11,16);if(local<'23:50')return {ok:false,error:'尚未到北京时间23:50'};const existing=await env.DB.prepare("SELECT day,total,daily_pnl FROM snapshots WHERE day=? AND capture_mode='scheduled'").bind(d).first();if(existing)return {ok:true,...existing,already_saved:true};if(await env.DB.prepare('SELECT day FROM deleted_snapshots WHERE day=?').bind(d).first())return {ok:true,skipped:'该日期已删除'};const results=await update(env,true);return snapshot(env,d,'scheduled',results)}
-async function overview(env){const v=await inventory(env),d=day(),prev=await env.DB.prepare('SELECT day,total FROM snapshots WHERE day<? ORDER BY day DESC LIMIT 1').bind(d).first(),year=d.slice(0,4)+'-01-01',annual=await env.DB.prepare('SELECT total FROM snapshots WHERE day=?').bind(year).first(),setting=await env.DB.prepare("SELECT value FROM settings WHERE key='year_start'").first();const fixed=await env.DB.prepare("SELECT daily_pnl FROM snapshots WHERE day=? AND capture_mode='scheduled'").bind(d).first();const daily=fixed?fixed.daily_pnl:prev&&prev.day===new Date(Date.now()+28800000-86400000).toISOString().slice(0,10)&&v.complete?money(pnl(v.total,prev.total,(await rows(env.DB,'SELECT amount FROM flows WHERE day>? AND day<=?',prev.day,d)).map(x=>x.amount))):null;const base=annual?.total??setting?.value;const yearly=base!=null&&v.complete?money(pnl(v.total,base,(await rows(env.DB,'SELECT amount FROM flows WHERE day>=? AND day<=?',year,d)).map(x=>x.amount))):null;return {...v,daily,yearly,previous_day:prev?.day??null}}
+async function annualBaseline(env,y){
+ if(!/^\d{4}$/.test(y)||Number(y)<1900||Number(y)>9999)throw Error('年份无效');
+ const custom=await env.DB.prepare('SELECT value FROM settings WHERE key=?').bind('year_start:'+y).first();
+ const snap=await env.DB.prepare('SELECT total FROM snapshots WHERE day=?').bind(y+'-01-01').first();
+ const value=custom?.value?.trim()||null;
+ return {year:y,year_start:value,snapshot:snap?.total??null,effective:value??snap?.total??null,source:value!==null?'custom':snap?'snapshot':'missing'};
+}
+async function overview(env){const v=await inventory(env),d=day(),prev=await env.DB.prepare('SELECT day,total FROM snapshots WHERE day<? ORDER BY day DESC LIMIT 1').bind(d).first(),year=d.slice(0,4)+'-01-01',baseline=await annualBaseline(env,d.slice(0,4));const fixed=await env.DB.prepare("SELECT daily_pnl FROM snapshots WHERE day=? AND capture_mode='scheduled'").bind(d).first();const daily=fixed?fixed.daily_pnl:prev&&prev.day===new Date(Date.now()+28800000-86400000).toISOString().slice(0,10)&&v.complete?money(pnl(v.total,prev.total,(await rows(env.DB,'SELECT amount FROM flows WHERE day>? AND day<=?',prev.day,d)).map(x=>x.amount))):null;const base=baseline.effective;const yearly=base!=null&&v.complete?money(pnl(v.total,base,(await rows(env.DB,'SELECT amount FROM flows WHERE day>? AND day<=?',year,d)).map(x=>x.amount))):null;return {...v,daily,yearly,annual_baseline:baseline,previous_day:prev?.day??null}}
 const SESSION_AGE=86400;
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 const sessionToken=req=>((req.headers.get('Cookie')||'').match(/(?:^|;\s*)qqq_session=([a-f0-9]{64})(?:;|$)/)||[])[1]||'';
@@ -184,8 +191,9 @@ if(p==='/api/returns'&&m==='GET'){
  const period=u.searchParams.get('period')||'ytd',today=day(),target=new Date(today+'T00:00:00Z');
  if(period==='ytd')target.setUTCMonth(0,1);else if(period==='1y')target.setUTCDate(target.getUTCDate()-365);else if(period!=='all')throw Error('不支持的收益周期');
  const targetDay=target.toISOString().slice(0,10),snaps=await rows(env.DB,'SELECT day,total FROM snapshots WHERE day<=? ORDER BY day',today);
- if(!snaps.length)return json({available:false,reason:'尚无资产快照，暂时无法计算收益率'});
- let start=period==='all'?snaps[0]:(snaps.filter(x=>x.day<=targetDay).at(-1)||snaps[0]);
+ let start;
+ if(period==='ytd'){const baseline=await annualBaseline(env,today.slice(0,4));if(baseline.effective===null)return json({available:false,reason:'缺少年度自定义基准及1月1日快照'});start={day:targetDay,total:baseline.effective};}
+ else {if(!snaps.length)return json({available:false,reason:'尚无资产快照，暂时无法计算收益率'});start=period==='all'?snaps[0]:(snaps.filter(x=>x.day<=targetDay).at(-1)||snaps[0]);}
  const current=await inventory(env);if(!current.complete)return json({available:false,reason:'当前行情或汇率不完整，无法计算收益率'});
  if(today<=start.day)return json({available:false,reason:'所选周期内至少需要两个不同日期的估值'});
  const flows=await rows(env.DB,'SELECT day,amount,note FROM flows WHERE day>? AND day<=? ORDER BY day',start.day,today);
@@ -219,6 +227,7 @@ if(p==='/api/performance'&&m==='GET'){
 }
 if(p==='/api/flows'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM flows ORDER BY day DESC'));
 if(p==='/api/flows'&&m==='POST'){const x=await req.json();if(!/^\d{4}-\d{2}-\d{2}$/.test(x.day))throw Error('无效日期');await env.DB.prepare('INSERT INTO flows VALUES(?,?,?,?)').bind(crypto.randomUUID(),x.day,decimal(x.amount).toFixed(),String(x.note||'').slice(0,200)).run();return json({ok:true})}
-if(p==='/api/settings'&&m==='POST'){const x=await req.json();await env.DB.prepare("INSERT INTO settings VALUES('year_start',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(decimal(x.year_start).toFixed()).run();return json({ok:true})}
+if(p==='/api/settings'&&m==='GET'){const y=u.searchParams.get('year')||day().slice(0,4);const configured=await rows(env.DB,"SELECT key,value FROM settings WHERE key LIKE 'year_start:%' ORDER BY key DESC");return json({...await annualBaseline(env,y),configured:configured.map(x=>({year:x.key.slice(11),year_start:x.value}))})}
+if(p==='/api/settings'&&m==='POST'){const x=await req.json(),y=String(x.year||day().slice(0,4));await annualBaseline(env,y);const key='year_start:'+y,raw=String(x.year_start??'').trim();if(!raw)await env.DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();else {const value=decimal(raw);await env.DB.prepare("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key,value.toFixed()).run()}return json({ok:true,...await annualBaseline(env,y)})}
 if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','snapshots','flows','trades','dividends','cash_transfers','dividend_events','market_holidays','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
 return json({error:'不存在'},404)}catch(e){return json({error:String(e.message).slice(0,250)},400)}},async scheduled(event,env,ctx){ctx.waitUntil((async()=>{if(event.cron==='50 15 * * *'){const r=await dailyCapture(env);if(!r.ok)console.error('daily capture:',r.error)}else await update(env);await env.DB.prepare('DELETE FROM market_logs WHERE id NOT IN (SELECT id FROM market_logs ORDER BY id DESC LIMIT 2000)').run()})())}};
