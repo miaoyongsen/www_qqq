@@ -259,6 +259,7 @@ if(p==='/api/cash-transfers'&&m==='GET')return json(await rows(env.DB,'SELECT t.
 if(p.startsWith('/api/cash-transfers/')&&m==='DELETE'){
  const id=p.split('/').pop(),t=await env.DB.prepare('SELECT * FROM cash_transfers WHERE id=?').bind(id).first();if(!t)throw Error('划转记录不存在');
  const from=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(t.from_asset_id).first(),to=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(t.to_asset_id).first();if(!from||!to)throw Error('划转账户不存在');
+ if(t.from_version_after===null||t.to_version_after===null)throw Error('该历史划转没有余额恢复基准，不能安全删除');
  if(Number(from.version||0)!==Number(t.from_version_after)||Number(to.version||0)!==Number(t.to_version_after))throw Error('划转之后账户已有其他操作，不能直接删除');
  const nextFrom=decimal(from.quantity).plus(decimal(t.amount)).plus(decimal(t.fee)),nextTo=decimal(to.quantity).minus(decimal(t.amount));if(nextTo.lt(0))throw Error('恢复划转后转入账户余额将为负数，拒绝删除');
  const beforeTotal=decimal(from.quantity).plus(decimal(to.quantity)),afterTotal=nextFrom.plus(nextTo);
