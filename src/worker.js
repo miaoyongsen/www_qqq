@@ -329,7 +329,7 @@ if(p.startsWith('/api/cash-transfers/')&&m==='DELETE'){
 if(p==='/api/cash-transfers'&&m==='POST'){
  const x=await req.json(),from=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.from_asset_id||'')).first(),to=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.to_asset_id||'')).first();
  if(!from||!to||from.id===to.id)throw Error('请选择两个不同的现金账户');
- if(from.market!=='CASH'||to.market!=='CASH'||from.asset_type==='负债'||to.asset_type==='负债'||from.currency!==to.currency)throw Error('仅支持相同币种的现金账户之间划转，不能选择融资负债');
+ if(from.market!=='CASH'||to.market!=='CASH'||from.asset_type==='负债'||to.asset_type==='负债'||from.currency!==to.currency)throw Error('仅支持相同币种的现金账户之间划转，不能选择负债');
  const amount=decimal(String(x.amount)),fee=decimal(String(x.fee??'0')),movement=cashTransfer(amount.toFixed(),fee.toFixed(),from.quantity,to.quantity),nextFrom=decimal(movement.from),nextTo=decimal(movement.to),dayValue=String(x.day||'');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('划转日期无效');
  const fv=Number(from.version||0),tv=Number(to.version||0),id=crypto.randomUUID();
