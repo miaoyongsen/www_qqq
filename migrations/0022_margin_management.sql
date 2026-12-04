@@ -46,7 +46,7 @@ ALTER TABLE trades ADD COLUMN loan_version_after INTEGER;
 CREATE TRIGGER IF NOT EXISTS trades_margin_guard
 BEFORE INSERT ON trades
 WHEN NEW.margin_account_id IS NOT NULL AND (
-  NOT EXISTS(SELECT 1 FROM margin_accounts WHERE id=NEW.margin_account_id AND loan_asset_id=NEW.loan_asset_id)
+  NOT EXISTS(SELECT 1 FROM margin_accounts WHERE id=NEW.margin_account_id AND loan_asset_id=NEW.loan_asset_id AND cash_asset_id=NEW.cash_asset_id)
   OR NOT EXISTS(SELECT 1 FROM assets WHERE id=NEW.loan_asset_id AND version=NEW.loan_version_after)
 )
 BEGIN
@@ -56,7 +56,8 @@ END;
 CREATE TRIGGER IF NOT EXISTS margin_transactions_balance_guard
 BEFORE INSERT ON margin_transactions
 WHEN NEW.cash_asset_id IS NOT NULL AND (
-  NOT EXISTS(SELECT 1 FROM assets WHERE id=NEW.cash_asset_id AND version=NEW.cash_version_after)
+  NOT EXISTS(SELECT 1 FROM margin_accounts WHERE id=NEW.margin_account_id AND cash_asset_id=NEW.cash_asset_id AND loan_asset_id=NEW.loan_asset_id)
+  OR NOT EXISTS(SELECT 1 FROM assets WHERE id=NEW.cash_asset_id AND version=NEW.cash_version_after)
   OR NOT EXISTS(SELECT 1 FROM assets WHERE id=NEW.loan_asset_id AND version=NEW.loan_version_after)
 )
 BEGIN
