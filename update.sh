@@ -64,6 +64,10 @@ if [[ ! -f .dev.vars ]]; then
   (umask 077; printf 'ADMIN_TOKEN=%s\n' "$(openssl rand -hex 24)" > .dev.vars)
   echo "已生成登录密钥，使用 cat .dev.vars 查看"
 fi
+if ! grep -q '^DAILY_CAPTURE_TOKEN=' .dev.vars; then
+  (umask 077; printf '\nDAILY_CAPTURE_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .dev.vars)
+fi
+chmod 600 .dev.vars
 echo "[5/5] 后台启动"
 nohup setsid ./node_modules/.bin/wrangler dev --ip "$HOST" --port "$PORT" >> "$LOG" 2>&1 < /dev/null 9>&- &
 pid=$!
@@ -72,6 +76,17 @@ for i in {1..30}; do
   if curl -fsS --max-time 2 "http://$CHECK_HOST:$PORT/" >/dev/null 2>&1; then
     echo "启动成功：监听 $HOST:$PORT；本机检查 http://$CHECK_HOST:$PORT"
     echo "日志：$PWD/$LOG"
+    if [[ $(id -u) -eq 0 && -d /etc/cron.d ]]; then
+      (umask 022; printf 'SHELL=/bin/bash\nPATH=/usr/local/bin:/usr/bin:/bin\n* * * * * root /bin/bash /root/www_m/daily-capture.sh >> /root/www_m/daily-capture.log 2>&1\n' > /etc/cron.d/www-qqq-daily)
+      chmod 644 /etc/cron.d/www-qqq-daily
+      if command -v systemctl >/dev/null && (systemctl enable --now crond 2>/dev/null || systemctl enable --now cron 2>/dev/null); then
+        echo "每日北京时间23:50自动快照任务已启用"
+      else
+        echo "警告：定时文件已写入，但未确认cron服务运行；请检查 crond/cron"
+      fi
+    else
+      echo "警告：未安装自动快照定时任务，需要 root 和 /etc/cron.d"
+    fi
     exit 0
   fi
   sleep 1
