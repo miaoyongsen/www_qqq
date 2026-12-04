@@ -32,9 +32,9 @@ function asset(x){
  const asset_type=market==='FUND'?'场外基金':market==='GOLD'?'实物黄金':market==='CRYPTO'?'数字货币':market==='CASH'?'现金':String(x.asset_type||'证券');
  if(!['CN','HK','US','CRYPTO','GOLD','FUND','MANUAL','CASH'].includes(market)||!currencies.includes(currency)||markets[market]&&markets[market]!==currency)throw Error('市场或币种错误');
  if(!['证券','场内ETF','场外基金','实物黄金','数字货币','国债逆回购','银行存款','现金','理财','其他资产','负债'].includes(asset_type))throw Error('资产类别无效');
- if(market==='CN'&&!/^(SH|SZ|BJ)\\d{6}$/.test(symbol)||market==='HK'&&!/^\\d{5}$/.test(symbol)||market==='US'&&!/^[A-Z0-9.=^-]{1,20}$/.test(symbol))throw Error('证券代码错误');
+ if(market==='CN'&&!/^(SH|SZ|BJ)\d{6}$/.test(symbol)||market==='HK'&&!/^\d{5}$/.test(symbol)||market==='US'&&!/^[A-Z0-9.=^-]{1,20}$/.test(symbol))throw Error('证券代码错误');
  if(market==='CRYPTO'&&!/^[A-Z0-9]{2,12}$/.test(symbol))throw Error('数字货币代码错误');
- if(market==='FUND'&&!/^\\d{6}$/.test(symbol))throw Error('基金代码必须为六位数字');
+ if(market==='FUND'&&!/^\d{6}$/.test(symbol))throw Error('基金代码必须为六位数字');
  const quantity=decimal(x.quantity),cost=decimal(x.cost||'0');
  if(quantity.lt(0)||cost.lt(0))throw Error('数量或成本不能为负');
  const margin_principal=market==='US'&&currency==='USD'&&asset_type!=='负债'?decimal(String(x.margin_principal??'0')):decimal('0');
@@ -156,70 +156,43 @@ if(p==='/api/accounts'&&m==='GET'){
 
 
 
-if(p==='/api/margin-principal'&&m==='GET'){
- const account=String(url.searchParams.get('account')||'').trim();if(!account)throw Error('缺少证券账户名称');
- const margin=await env.DB.prepare("SELECT m.id,l.quantity principal FROM margin_accounts m JOIN assets l ON l.id=m.loan_asset_id WHERE m.account_name=? AND m.currency='USD' AND m.enabled=1").bind(account).first();
- return json({account_name:account,principal:margin?.principal||'0'});
-}
-if(p==='/api/margin-principal'&&m==='POST'){
- const x=await req.json(),account=String(x.account_name||'').trim(),principal=decimal(String(x.principal??'0'));
- if(!account||account.length>100||principal.lt(0))throw Error('账户名称或融资欠款金额无效');
- const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency='USD' AND COALESCE(asset_type,'现金')<>'负债'",account);
- if(cashRows.length>1)throw Error('该账户存在多个美元现金资产，请先整理为一个');
- const statements=[],created=new Date().toISOString(),dayValue=day();let cash=cashRows[0]||null;
- if(!cash){cash={id:crypto.randomUUID(),name:'美元现金'};statements.push(env.DB.prepare("INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,sector,asset_type) VALUES(?,?,'CASH','','USD','0','0','?','1','现金','现金')".replace("'?'", "?")).bind(cash.id,cash.name,account));cash.version=0;cash.quantity='0';}
- let margin=await env.DB.prepare("SELECT * FROM margin_accounts WHERE account_name=? AND currency='USD' AND enabled=1").bind(account).first();
- let loan=margin?await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(margin.loan_asset_id).first():await env.DB.prepare("SELECT * FROM assets WHERE market='CASH' AND account=? AND currency='USD' AND asset_type='负债' AND name='券商融资负债'").bind(account).first();
- if(!loan){loan={id:crypto.randomUUID(),name:'券商融资负债',quantity:'0',version:0};statements.push(env.DB.prepare("INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,sector,asset_type) VALUES(?,?,'CASH','','USD','0','0',?,'1','融资','负债')").bind(loan.id,loan.name,account));}
- if(!margin){const existing=await env.DB.prepare('SELECT id FROM margin_accounts WHERE loan_asset_id=?').bind(loan.id).first();if(existing)throw Error('融资负债已经关联其他账户');margin={id:crypto.randomUUID(),account_name:account,broker_name:'证券账户',cash_asset_id:cash.id,loan_asset_id:loan.id};statements.push(env.DB.prepare("INSERT INTO margin_accounts(id,account_name,broker_name,currency,cash_asset_id,loan_asset_id,enabled,created_at,note) VALUES(?,?,?,'USD',?,?,1,?,'由资产管理页面维护')").bind(margin.id,account,margin.broker_name,cash.id,loan.id,created));}
- else if(margin.cash_asset_id!==cash.id)throw Error('融资账户关联的美元现金资产与当前账户不一致');
- const before=decimal(loan.quantity||'0'),after=principal,delta=after.minus(before),cashVersion=Number(cash.version||0),loanVersion=Number(loan.version||0);
- if(!delta.isZero()){
-  statements.push(env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=?').bind(after.toFixed(),loan.id,loanVersion,loan.quantity||'0'));
-  const type=before.isZero()?'OPENING':delta.gt(0)?'BORROW':'REPAY';
-  statements.push(env.DB.prepare('INSERT INTO margin_transactions(id,margin_account_id,day,type,amount,principal_before,principal_after,reference_id,description,created_at,cash_asset_id,loan_asset_id,cash_version_after,loan_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),margin.id,dayValue,type,delta.abs().toFixed(),before.toFixed(),after.toFixed(),crypto.randomUUID(),'资产管理页面调整当前融资欠款本金；仅记录本金，不计算利息',created,cash.id,loan.id,cashVersion,loanVersion+1));
-  statements.push(fundChangeStatement(env,{day:dayValue,created_at:created,action:'调整融资本金',category:'融资本金',entity_id:loan.id,entity_name:loan.name,account,currency:'USD',amount_before:before.toFixed(),amount_after:after.toFixed(),amount_delta:delta.negated().toFixed(),description:'通过资产管理编辑框调整当前融资欠款本金；不包含利息',reference_id:margin.id}));
- }
- if(statements.length)await env.DB.batch(statements);
- return json({ok:true,account_name:account,principal:after.toFixed()});
-}
-if(p==='/api/margin-transactions'&&m==='GET')return json(await rows(env.DB,'SELECT t.*,m.account_name,m.broker_name FROM margin_transactions t JOIN margin_accounts m ON m.id=t.margin_account_id ORDER BY t.day DESC,t.created_at DESC LIMIT 2000'));
 if(p==='/api/assets'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM assets'));
 if(p==='/api/assets'&&m==='POST'){
  const x=asset(await req.json()),id=crypto.randomUUID(),base=manualAssetAmount(x);
  await env.DB.batch([
-  env.DB.prepare('INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,sector,asset_type) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,x.sector,x.asset_type),
-  fundChangeStatement(env,{action:'新增',category:'资产管理',entity_id:id,entity_name:x.name,account:x.account,currency:x.currency,amount_after:base,amount_delta:base,quantity_after:x.quantity,description:'新增资产；按现金余额/成本金额/手动估值记录，不包含行情价格波动',reference_id:id})
+  env.DB.prepare('INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,sector,asset_type,margin_principal) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,x.sector,x.asset_type,x.margin_principal),
+  fundChangeStatement(env,{action:'新增',category:'资产管理',entity_id:id,entity_name:x.name,account:x.account,currency:x.currency,amount_after:base,amount_delta:base,quantity_after:x.quantity,description:'新增资产；按自有成本金额记录'+(x.margin_principal!=='0'?'；美股融资金额 '+x.margin_principal+' USD':'')+'；不包含行情价格波动',reference_id:id})
  ]);
  return json({id},201)
 }
 if(p.startsWith('/api/assets/')&&(m==='PUT'||m==='DELETE')){
  const id=p.split('/').pop(),old=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(id).first();
  if(!old)throw Error('资产不存在');
- if(await env.DB.prepare('SELECT id FROM margin_accounts WHERE cash_asset_id=? OR loan_asset_id=?').bind(id,id).first())throw Error('该资产已关联融资账户，请通过融资管理页面调整，避免账本不一致');
+ if(await env.DB.prepare('SELECT id FROM margin_accounts WHERE cash_asset_id=? OR loan_asset_id=?').bind(id,id).first())throw Error('该资产仍被旧版历史账本引用，暂不能删除或修改');
  if(m==='DELETE'){
   const used=await env.DB.prepare('SELECT (SELECT COUNT(*) FROM trades WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM dividends WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM cash_transfers WHERE from_asset_id=? OR to_asset_id=?)+(SELECT COUNT(*) FROM dividend_events WHERE asset_id=?) AS n').bind(id,id,id,id,id,id,id).first();
   if(Number(used?.n||0)>0)throw Error('该资产已有交易或分红历史，不能删除；请保留资产档案');
   const before=manualAssetAmount(old),delta=decimal(before).negated().toFixed();
   await env.DB.batch([
-   fundChangeStatement(env,{action:'删除',category:'资产管理',entity_id:id,entity_name:old.name,account:old.account,currency:old.currency,amount_before:before,amount_after:'0',amount_delta:delta,quantity_before:old.quantity,quantity_after:'0',description:'删除资产；按现金余额/成本金额/手动估值记录，不包含行情价格波动',reference_id:id}),
+   fundChangeStatement(env,{action:'删除',category:'资产管理',entity_id:id,entity_name:old.name,account:old.account,currency:old.currency,amount_before:before,amount_after:'0',amount_delta:delta,quantity_before:old.quantity,quantity_after:'0',description:'删除资产；按自有成本金额记录，不包含行情价格波动',reference_id:id}),
    env.DB.prepare('DELETE FROM assets WHERE id=?').bind(id)
   ]);
   return json({ok:true});
  }
  const x=asset(await req.json()),used=await env.DB.prepare('SELECT (SELECT COUNT(*) FROM trades WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM dividends WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM cash_transfers WHERE from_asset_id=? OR to_asset_id=?)+(SELECT COUNT(*) FROM dividend_events WHERE asset_id=?) AS n').bind(id,id,id,id,id,id,id).first();
- if(Number(used?.n||0)>0&&(x.market!==old.market||x.currency!==old.currency||x.account!==old.account||x.symbol!==old.symbol||x.asset_type!==(old.asset_type||'证券')))throw Error('该资产已有账本记录，不能修改市场、代码、币种、账户或资产类别；数量、成本和手动估值允许调整，并会写入资金变动审计');
- const oldBase=manualAssetAmount(old),newBase=manualAssetAmount(x),moneyChanged=['quantity','cost','manual_price','currency','market','account','asset_type'].some(k=>String(x[k]??'')!==String(old[k]??''));
+ if(Number(used?.n||0)>0&&(x.market!==old.market||x.currency!==old.currency||x.account!==old.account||x.symbol!==old.symbol||x.asset_type!==(old.asset_type||'证券')))throw Error('该资产已有账本记录，不能修改市场、代码、币种、账户或资产类别；数量、成本、融资金额和手动估值允许调整，并会写入资金变动审计');
+ const oldBase=manualAssetAmount(old),newBase=manualAssetAmount(x),moneyChanged=['quantity','cost','manual_price','currency','market','account','asset_type','margin_principal'].some(k=>String(x[k]??'')!==String(old[k]??''));
  const delta=old.currency===x.currency?decimal(newBase).minus(oldBase).toFixed():'0';
  const description=[
   '手动修改资产金额/持仓；不记录行情价格涨跌',
   old.quantity!==x.quantity?'数量 '+old.quantity+' → '+x.quantity:'',
   old.cost!==x.cost?'单位成本 '+old.cost+' → '+x.cost:'',
   old.manual_price!==x.manual_price?'手动估值 '+(old.manual_price??'—')+' → '+(x.manual_price??'—'):'',
+  old.margin_principal!==x.margin_principal?'美股融资金额 '+(old.margin_principal||'0')+' USD → '+x.margin_principal+' USD':'',
   old.account!==x.account?'账户 '+old.account+' → '+x.account:'',
   old.currency!==x.currency?'币种 '+old.currency+' → '+x.currency+'（差额不跨币种计算）':''
  ].filter(Boolean).join('；');
- const statements=[env.DB.prepare('UPDATE assets SET name=?,market=?,symbol=?,currency=?,quantity=?,cost=?,account=?,manual_price=?,sector=?,asset_type=?,version=version+1 WHERE id=? AND version=?').bind(x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,x.sector,x.asset_type,id,old.version||0)];
+ const statements=[env.DB.prepare('UPDATE assets SET name=?,market=?,symbol=?,currency=?,quantity=?,cost=?,account=?,manual_price=?,sector=?,asset_type=?,margin_principal=?,version=version+1 WHERE id=? AND version=?').bind(x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,x.sector,x.asset_type,x.margin_principal,id,old.version||0)];
  if(moneyChanged)statements.push(fundChangeAfterVersionStatement(env,{action:'手动调整',category:'资产金额调整',entity_id:id,entity_name:x.name,account:x.account,currency:old.currency,amount_before:oldBase,amount_after:newBase,amount_delta:delta,quantity_before:old.quantity,quantity_after:x.quantity,description,reference_id:id},id,(old.version||0)+1));
  const result=await env.DB.batch(statements);if(!result[0].meta?.changes)throw Error('资产已被其他操作修改，请刷新后重试');
  return json({ok:true});
@@ -428,7 +401,7 @@ if(p==='/api/performance'&&m==='GET'){
 if(p==='/api/flows'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM flows ORDER BY day DESC'));
 if(p==='/api/fund-changes'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM fund_changes ORDER BY day DESC,created_at DESC LIMIT 3000'));
 if(p==='/api/flows'&&m==='POST'){
- const x=await req.json();if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(x.day)||Number.isNaN(Date.parse(x.day+'T00:00:00Z')))throw Error('无效日期');
+ const x=await req.json();if(!/^\d{4}-\d{2}-\d{2}$/.test(x.day)||Number.isNaN(Date.parse(x.day+'T00:00:00Z')))throw Error('无效日期');
  const id=crypto.randomUUID(),amount=decimal(x.amount).toFixed(),note=String(x.note||'').slice(0,200),created=new Date().toISOString();
  await env.DB.batch([
   env.DB.prepare('INSERT INTO flows VALUES(?,?,?,?)').bind(id,x.day,amount,note),
