@@ -25,11 +25,11 @@ class MigrationTests(unittest.TestCase):
 
     def test_migrations_create_ledger_tables_and_version_column(self):
         tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertTrue({"trades", "dividends", "cash_transfers", "market_source_configs", "source_quotes", "dividend_events", "fund_changes"}.issubset(tables))
+        self.assertTrue({"trades", "dividends", "cash_transfers", "market_source_configs", "source_quotes", "dividend_events", "fund_changes", "margin_accounts", "margin_transactions"}.issubset(tables))
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(assets)")}
         self.assertIn("version", columns)
         trade_columns = {r[1] for r in self.db.execute("PRAGMA table_info(trades)")}
-        self.assertTrue({"before_quantity", "before_cost", "before_cash_quantity"}.issubset(trade_columns))
+        self.assertTrue({"before_quantity", "before_cost", "before_cash_quantity", "margin_account_id", "loan_asset_id", "loan_change", "before_loan_quantity", "loan_version_after"}.issubset(trade_columns))
         self.assertIn("asset_type", columns)
         self.assertIn("sector", columns)
         quote_columns = {r[1] for r in self.db.execute("PRAGMA table_info(quotes)")}
@@ -48,6 +48,14 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT close_minute FROM market_holidays WHERE market='US' AND day='2026-11-27'").fetchone()[0], 780)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM market_holidays WHERE market='HK' AND day LIKE '2027-%'").fetchone()[0], 13)
         self.assertEqual(self.db.execute("SELECT kind FROM market_holidays WHERE market='US' AND day='2027-11-26'").fetchone()[0], "early_close")
+
+    def test_margin_account_and_principal_ledger_are_created_without_interest_columns(self):
+        margin_columns = {r[1] for r in self.db.execute("PRAGMA table_info(margin_accounts)")}
+        transaction_columns = {r[1] for r in self.db.execute("PRAGMA table_info(margin_transactions)")}
+        self.assertTrue({"account_name", "broker_name", "cash_asset_id", "loan_asset_id", "currency", "enabled"}.issubset(margin_columns))
+        self.assertTrue({"type", "amount", "principal_before", "principal_after", "reference_id"}.issubset(transaction_columns))
+        self.assertNotIn("interest", " ".join(margin_columns).lower())
+        self.assertNotIn("interest", " ".join(transaction_columns).lower())
 
     def test_fund_change_ledger_accepts_manual_adjustment(self):
         self.db.execute("INSERT INTO fund_changes(id,day,created_at,action,category,entity_name,currency,amount_before,amount_after,amount_delta,description) VALUES(?,?,?,?,?,?,?,?,?,?,?)", ("f1", "2026-12-04", "now", "手动调整", "资产金额调整", "Stock", "CNY", "100", "120", "20", "手动修改成本/数量；不含行情涨跌"))
