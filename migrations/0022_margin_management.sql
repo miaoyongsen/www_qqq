@@ -26,7 +26,13 @@ CREATE TABLE IF NOT EXISTS margin_transactions (
   reference_id TEXT,
   description TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
-  FOREIGN KEY(margin_account_id) REFERENCES margin_accounts(id) ON DELETE RESTRICT
+  cash_asset_id TEXT,
+  loan_asset_id TEXT,
+  cash_version_after INTEGER,
+  loan_version_after INTEGER,
+  FOREIGN KEY(margin_account_id) REFERENCES margin_accounts(id) ON DELETE RESTRICT,
+  FOREIGN KEY(cash_asset_id) REFERENCES assets(id) ON DELETE RESTRICT,
+  FOREIGN KEY(loan_asset_id) REFERENCES assets(id) ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS idx_margin_transactions_day ON margin_transactions(day DESC,created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_margin_transactions_account ON margin_transactions(margin_account_id,day DESC);
@@ -45,4 +51,25 @@ WHEN NEW.margin_account_id IS NOT NULL AND (
 )
 BEGIN
   SELECT RAISE(ABORT, '融资账户或融资负债已变化，请刷新后重试');
+END;
+
+CREATE TRIGGER IF NOT EXISTS margin_transactions_balance_guard
+BEFORE INSERT ON margin_transactions
+WHEN NEW.cash_asset_id IS NOT NULL AND (
+  NOT EXISTS(SELECT 1 FROM assets WHERE id=NEW.cash_asset_id AND version=NEW.cash_version_after)
+  OR NOT EXISTS(SELECT 1 FROM assets WHERE id=NEW.loan_asset_id AND version=NEW.loan_version_after)
+)
+BEGIN
+  SELECT RAISE(ABORT, '融资现金或负债余额已变化，请刷新后重试');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trades_delete_guard
+BEFORE DELETE ON trades
+WHEN OLD.cash_asset_id IS NOT NULL AND OLD.before_quantity IS NOT NULL AND (
+  NOT EXISTS(SELECT 1 FROM assets WHERE id=OLD.asset_id AND version=OLD.asset_version_after+1 AND quantity=OLD.before_quantity AND cost=OLD.before_cost)
+  OR NOT EXISTS(SELECT 1 FROM assets WHERE id=OLD.cash_asset_id AND version=OLD.cash_version_after+1 AND quantity=OLD.before_cash_quantity)
+  OR (OLD.margin_account_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM assets WHERE id=OLD.loan_asset_id AND version=OLD.loan_version_after+1 AND quantity=OLD.before_loan_quantity))
+)
+BEGIN
+  SELECT RAISE(ABORT, '交易关联余额已变化，拒绝删除');
 END;
