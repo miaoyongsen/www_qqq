@@ -127,7 +127,7 @@ if(p.startsWith('/api/assets/')&&(m==='PUT'||m==='DELETE')){
   return json({ok:true});
  }
  const x=asset(await req.json()),used=await env.DB.prepare('SELECT (SELECT COUNT(*) FROM trades WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM dividends WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM cash_transfers WHERE from_asset_id=? OR to_asset_id=?)+(SELECT COUNT(*) FROM dividend_events WHERE asset_id=?) AS n').bind(id,id,id,id,id,id,id).first();
- if(Number(used?.n||0)>0&&(x.quantity!==old.quantity||x.cost!==old.cost||x.market!==old.market||x.currency!==old.currency||x.account!==old.account||x.symbol!==old.symbol||x.manual_price!==old.manual_price||x.asset_type!==(old.asset_type||'证券')))throw Error('该资产已有账本记录，不能直接修改持仓、账户或币种；请使用交易或划转记录');
+ if(Number(used?.n||0)>0&&(x.market!==old.market||x.currency!==old.currency||x.account!==old.account||x.symbol!==old.symbol||x.asset_type!==(old.asset_type||'证券')))throw Error('该资产已有账本记录，不能修改市场、代码、币种、账户或资产类别；数量、成本和手动估值允许调整，并会写入资金变动审计');
  const oldBase=manualAssetAmount(old),newBase=manualAssetAmount(x),moneyChanged=['quantity','cost','manual_price','currency','market','account','asset_type'].some(k=>String(x[k]??'')!==String(old[k]??''));
  const delta=old.currency===x.currency?decimal(newBase).minus(oldBase).toFixed():'0';
  const description=[
