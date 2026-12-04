@@ -16,6 +16,12 @@ const fundChangeStatement=(env,x)=>env.DB.prepare('INSERT INTO fund_changes(id,d
  String(x.entity_name||''),String(x.account||''),String(x.currency||'CNY'),x.amount_before??null,x.amount_after??null,
  String(x.amount_delta??'0'),x.quantity_before??null,x.quantity_after??null,String(x.description||'').slice(0,500),x.reference_id||null
 );
+const fundChangeAfterVersionStatement=(env,x,assetId,version)=>env.DB.prepare('INSERT INTO fund_changes(id,day,created_at,action,category,entity_id,entity_name,account,currency,amount_before,amount_after,amount_delta,quantity_before,quantity_after,description,reference_id) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(
+ x.id||crypto.randomUUID(),x.day||day(),x.created_at||new Date().toISOString(),x.action,x.category,x.entity_id||null,
+ String(x.entity_name||''),String(x.account||''),String(x.currency||'CNY'),x.amount_before??null,x.amount_after??null,
+ String(x.amount_delta??'0'),x.quantity_before??null,x.quantity_after??null,String(x.description||'').slice(0,500),x.reference_id||null,assetId,version
+);
+
 
 const markets={CN:'CNY',HK:'HKD',US:'USD',CRYPTO:'USD',GOLD:'CNY',FUND:'CNY'};
 const currencies=['CNY','USD','HKD','JPY','EUR','GBP','SGD'];
@@ -133,7 +139,7 @@ if(p.startsWith('/api/assets/')&&(m==='PUT'||m==='DELETE')){
   old.currency!==x.currency?'币种 '+old.currency+' → '+x.currency+'（差额不跨币种计算）':''
  ].filter(Boolean).join('；');
  const statements=[env.DB.prepare('UPDATE assets SET name=?,market=?,symbol=?,currency=?,quantity=?,cost=?,account=?,manual_price=?,sector=?,asset_type=?,version=version+1 WHERE id=? AND version=?').bind(x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,x.sector,x.asset_type,id,old.version||0)];
- if(moneyChanged)statements.push(fundChangeStatement(env,{action:'手动调整',category:'资产金额调整',entity_id:id,entity_name:x.name,account:x.account,currency:old.currency,amount_before:oldBase,amount_after:newBase,amount_delta:delta,quantity_before:old.quantity,quantity_after:x.quantity,description,reference_id:id}));
+ if(moneyChanged)statements.push(fundChangeAfterVersionStatement(env,{action:'手动调整',category:'资产金额调整',entity_id:id,entity_name:x.name,account:x.account,currency:old.currency,amount_before:oldBase,amount_after:newBase,amount_delta:delta,quantity_before:old.quantity,quantity_after:x.quantity,description,reference_id:id},id,(old.version||0)+1));
  const result=await env.DB.batch(statements);if(!result[0].meta?.changes)throw Error('资产已被其他操作修改，请刷新后重试');
  return json({ok:true});
 }
@@ -338,5 +344,5 @@ if(p.startsWith('/api/flows/')&&m==='DELETE'){
 }
 if(p==='/api/settings'&&m==='GET'){const y=u.searchParams.get('year')||day().slice(0,4);const configured=await rows(env.DB,"SELECT key,value FROM settings WHERE key LIKE 'year_start:%' ORDER BY key DESC");return json({...await annualBaseline(env,y),configured:configured.map(x=>({year:x.key.slice(11),year_start:x.value}))})}
 if(p==='/api/settings'&&m==='POST'){const x=await req.json(),y=String(x.year||day().slice(0,4));await annualBaseline(env,y);const key='year_start:'+y,raw=String(x.year_start??'').trim();if(!raw)await env.DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();else {const value=decimal(raw);await env.DB.prepare("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key,value.toFixed()).run()}return json({ok:true,...await annualBaseline(env,y)})}
-if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','snapshots','flows','trades','dividends','cash_transfers','dividend_events','market_holidays','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
+if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','snapshots','flows','trades','dividends','cash_transfers','dividend_events','fund_changes','market_holidays','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
 return json({error:'不存在'},404)}catch(e){return json({error:String(e.message).slice(0,250)},400)}},async scheduled(event,env,ctx){ctx.waitUntil((async()=>{if(event.cron==='50 15 * * *'){const r=await dailyCapture(env);if(!r.ok)console.error('daily capture:',r.error)}else await update(env);await env.DB.prepare('DELETE FROM market_logs WHERE id NOT IN (SELECT id FROM market_logs ORDER BY id DESC LIMIT 2000)').run()})())}};
