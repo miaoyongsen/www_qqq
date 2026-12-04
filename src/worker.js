@@ -100,7 +100,7 @@ if(p==='/api/allocation'&&m==='GET'){
 }
 if(p==='/api/accounts'&&m==='GET'){
  const v=await inventory(env),map=new Map();
- for(const x of v.details){const a=map.get(x.account)||{name:x.account,assets:0,cash_assets:0,total_cny:decimal('0'),complete:true,cash:[]};a.assets++;if(x.market==='CASH'){a.cash_assets++;a.cash.push({id:x.id,name:x.name,currency:x.currency,balance:x.quantity})}if(x.amount===null)a.complete=false;else a.total_cny=a.total_cny.plus(decimal(x.amount));map.set(x.account,a)}
+ for(const x of v.details){const a=map.get(x.account)||{name:x.account,assets:0,cash_assets:0,total_cny:decimal('0'),complete:true,cash:[]};a.assets++;if(x.market==='CASH'&&x.asset_type!=='负债'){a.cash_assets++;a.cash.push({id:x.id,name:x.name,currency:x.currency,balance:x.quantity})}if(x.amount===null)a.complete=false;else a.total_cny=a.total_cny.plus(decimal(x.amount));map.set(x.account,a)}
  return json([...map.values()].map(x=>({...x,total_cny:x.complete?money(x.total_cny):null})));
 }
 
@@ -160,6 +160,7 @@ if(p==='/api/assets'&&m==='POST'){
 if(p.startsWith('/api/assets/')&&(m==='PUT'||m==='DELETE')){
  const id=p.split('/').pop(),old=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(id).first();
  if(!old)throw Error('资产不存在');
+ if(await env.DB.prepare('SELECT id FROM margin_accounts WHERE cash_asset_id=? OR loan_asset_id=?').bind(id,id).first())throw Error('该资产已关联融资账户，请通过融资管理页面调整，避免账本不一致');
  if(m==='DELETE'){
   const used=await env.DB.prepare('SELECT (SELECT COUNT(*) FROM trades WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM dividends WHERE asset_id=? OR cash_asset_id=?)+(SELECT COUNT(*) FROM cash_transfers WHERE from_asset_id=? OR to_asset_id=?)+(SELECT COUNT(*) FROM dividend_events WHERE asset_id=?) AS n').bind(id,id,id,id,id,id,id).first();
   if(Number(used?.n||0)>0)throw Error('该资产已有交易或分红历史，不能删除；请保留资产档案');
@@ -218,41 +219,61 @@ if(p==='/api/logs'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM marke
 if(p==='/api/snapshots'&&m==='GET')return json(await rows(env.DB,'SELECT day,total,created_at,daily_pnl,external_flow,capture_mode,refresh_note FROM snapshots ORDER BY day DESC LIMIT 366'));
 if(p==='/api/snapshots'&&m==='POST'){const d=day(),results=await update(env,true);return json(await snapshot(env,d,'manual',results))}
 if(p.startsWith('/api/snapshots/')&&m==='DELETE'){const d=p.split('/').pop();if(!/^\d{4}-\d{2}-\d{2}$/.test(d))throw Error('无效日期');await env.DB.batch([env.DB.prepare('INSERT OR IGNORE INTO deleted_snapshots VALUES(?)').bind(d),env.DB.prepare('DELETE FROM snapshots WHERE day=?').bind(d)]);return json({ok:true})}
+
 if(p==='/api/trades'&&m==='POST'){
  const x=await req.json(),a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(String(x.asset_id||'')).first();
  if(!a)throw Error('找不到对应资产');
  if(!['CN','HK','US'].includes(a.market))throw Error('现金或手动估值资产暂不支持证券交易录入');
  const t=validateTrade(x,a.quantity,a.cost),id=crypto.randomUUID(),created=new Date().toISOString(),dayValue=String(x.day||'');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('交易日期无效');
- const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency=?",a.account,a.currency);
+ const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency=? AND COALESCE(asset_type,'现金')<>'负债'",a.account,a.currency);
  if(cashRows.length!==1)throw Error(cashRows.length?'同一账户和币种存在多个现金资产，请先整理':'请先在同一账户创建对应币种的现金资产');
- const cash=cashRows[0],movement=cashForTrade(t.quantity,t.price,t.fee,t.side,cash.quantity);
- const cashChange=decimal(movement.change),nextCash=decimal(movement.balance);
+ const cash=cashRows[0],margin=await env.DB.prepare('SELECT * FROM margin_accounts WHERE account_name=? AND currency=? AND enabled=1').bind(a.account,a.currency).first();
+ let movement,loan=null,loanChange=decimal('0'),loanBefore=null,loanAfter=null,loanVersion=0;
+ if(margin){
+  if(margin.cash_asset_id!==cash.id)throw Error('融资账户关联的现金账户与当前交易账户不一致');
+  loan=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(margin.loan_asset_id).first();
+  if(!loan||loan.asset_type!=='负债')throw Error('融资负债资产缺失或类型错误');
+  loanBefore=decimal(loan.quantity);loanVersion=Number(loan.version||0);
+  movement=t.side==='BUY'?marginBuySettlement(t.quantity,t.price,t.fee,cash.quantity,loan.quantity):marginSellSettlement(t.quantity,t.price,t.fee,cash.quantity,loan.quantity);
+  loanChange=decimal(movement.loanChange);loanAfter=decimal(movement.loanBalance);
+ }else{
+  const normal=cashForTrade(t.quantity,t.price,t.fee,t.side,cash.quantity);
+  movement={cashChange:normal.change,cashBalance:normal.balance};
+ }
+ const cashChange=decimal(movement.cashChange),nextCash=decimal(movement.cashBalance);
  const cashVersion=Number(cash.version||0),assetVersion=Number(a.version||0);
- const note=String(x.note||'').slice(0,200);
- await env.DB.batch([
-  env.DB.prepare('UPDATE assets SET quantity=?,cost=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND cost=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=? AND quantity=?)').bind(t.nextQuantity,t.nextCost,a.id,assetVersion,a.quantity,a.cost,cash.id,cashVersion,cash.quantity),
-  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(nextCash.toFixed(),cash.id,cashVersion,cash.quantity,a.id,assetVersion+1),
-  env.DB.prepare('INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at,cash_asset_id,cash_change,asset_version_after,cash_version_after,before_quantity,before_cost,before_cash_quantity) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,t.side,t.quantity,t.price,t.fee,t.realized,note,created,cash.id,cashChange.toFixed(),assetVersion+1,cashVersion+1,a.quantity,a.cost,cash.quantity),
-  fundChangeStatement(env,{day:dayValue,created_at:created,action:'录入',category:'证券交易',entity_id:a.id,entity_name:a.name,account:a.account,currency:a.currency,amount_before:cash.quantity,amount_after:nextCash.toFixed(),amount_delta:cashChange.toFixed(),quantity_before:cash.quantity,quantity_after:nextCash.toFixed(),description:(t.side==='BUY'?'买入 ':'卖出 ')+t.quantity+' 股，成交价 '+t.price+'，手续费 '+t.fee+'；现金账户 '+cash.name,reference_id:id})
- ]);
- return json({id,quantity:t.nextQuantity,average_cost:t.nextCost,realized_pnl:t.realized,cash_balance:nextCash.toFixed(),cash_change:cashChange.toFixed()},201);
+ const note=String(x.note||'').slice(0,200),statements=[
+  env.DB.prepare('UPDATE assets SET quantity=?,cost=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND cost=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=? AND quantity=?)'+(margin?' AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)':'' )).bind(...(margin?[t.nextQuantity,t.nextCost,a.id,assetVersion,a.quantity,a.cost,cash.id,cashVersion,cash.quantity,loan.id,loanVersion]:[t.nextQuantity,t.nextCost,a.id,assetVersion,a.quantity,a.cost,cash.id,cashVersion,cash.quantity])),
+  env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)'+(margin?' AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)':'' )).bind(...(margin?[nextCash.toFixed(),cash.id,cashVersion,cash.quantity,a.id,assetVersion+1,loan.id,loanVersion+1]:[nextCash.toFixed(),cash.id,cashVersion,cash.quantity,a.id,assetVersion+1]))
+ ];
+ if(margin)statements.push(env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=? AND quantity=? AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?) AND EXISTS(SELECT 1 FROM assets WHERE id=? AND version=?)').bind(loanAfter.toFixed(),loan.id,loanVersion,loan.quantity,a.id,assetVersion+1,cash.id,cashVersion+1));
+ statements.push(env.DB.prepare('INSERT INTO trades(id,asset_id,day,side,quantity,price,fee,realized_pnl,note,created_at,cash_asset_id,cash_change,asset_version_after,cash_version_after,before_quantity,before_cost,before_cash_quantity,margin_account_id,loan_asset_id,loan_change,before_loan_quantity,loan_version_after) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,a.id,dayValue,t.side,t.quantity,t.price,t.fee,t.realized,note,created,cash.id,cashChange.toFixed(),assetVersion+1,cashVersion+1,a.quantity,a.cost,cash.quantity,margin?.id??null,loan?.id??null,loanChange.toFixed(),loanBefore?.toFixed()??null,margin?loanVersion+1:null));
+ statements.push(fundChangeStatement(env,{day:dayValue,created_at:created,action:'录入',category:'证券交易',entity_id:a.id,entity_name:a.name,account:a.account,currency:a.currency,amount_before:cash.quantity,amount_after:nextCash.toFixed(),amount_delta:cashChange.toFixed(),quantity_before:cash.quantity,quantity_after:nextCash.toFixed(),description:(t.side==='BUY'?'买入 ':'卖出 ')+t.quantity+' 股，成交价 '+t.price+'，手续费 '+t.fee+'；现金账户 '+cash.name+(margin?'；融资账户结算':'') ,reference_id:id}));
+ if(margin&&!loanChange.isZero()){
+  const type=loanChange.gt(0)?'TRADE_BORROW':'TRADE_REPAY',principalBefore=loanBefore.toFixed(),principalAfter=loanAfter.toFixed();
+  statements.push(env.DB.prepare('INSERT INTO margin_transactions(id,margin_account_id,day,type,amount,principal_before,principal_after,reference_id,description,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),margin.id,dayValue,type,loanChange.abs().toFixed(),principalBefore,principalAfter,id,(type==='TRADE_BORROW'?'买入资金不足，自动增加融资本金 ':'卖出所得优先偿还融资本金 ')+loanChange.abs().toFixed(),created));
+  statements.push(fundChangeStatement(env,{day:dayValue,created_at:created,action:loanChange.gt(0)?'自动借款':'自动还款',category:'融资本金',entity_id:loan.id,entity_name:loan.name,account:a.account,currency:a.currency,amount_before:principalBefore,amount_after:principalAfter,amount_delta:loanChange.negated().toFixed(),description:(loanChange.gt(0)?'证券买入自动融资 ':'证券卖出优先偿还融资 ')+loanChange.abs().toFixed()+'；只记录本金，不计算利息',reference_id:id}));
+ }
+ await env.DB.batch(statements);
+ return json({id,quantity:t.nextQuantity,average_cost:t.nextCost,realized_pnl:t.realized,cash_balance:nextCash.toFixed(),cash_change:cashChange.toFixed(),margin_borrowed:loanChange.gt(0)?loanChange.toFixed():'0',margin_repaid:loanChange.lt(0)?loanChange.abs().toFixed():'0',loan_principal:loanAfter?.toFixed()??null},201);
 }
 if(p==='/api/trades'&&m==='GET')return json(await rows(env.DB,'SELECT t.*,a.name asset_name,a.symbol,a.currency,ca.name cash_asset_name FROM trades t JOIN assets a ON a.id=t.asset_id LEFT JOIN assets ca ON ca.id=t.cash_asset_id ORDER BY t.day DESC,t.created_at DESC LIMIT 2000'));
+
 if(p.startsWith('/api/trades/')&&m==='DELETE'){
  const id=p.split('/').pop(),t=await env.DB.prepare('SELECT * FROM trades WHERE id=?').bind(id).first();if(!t)throw Error('交易记录不存在');
  if(t.before_quantity===null||t.before_cost===null||t.before_cash_quantity===null)throw Error('该历史交易没有删除恢复基准，不能安全删除');
  const a=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(t.asset_id).first(),cash=t.cash_asset_id?await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(t.cash_asset_id).first():null;
  if(!a||!cash)throw Error('交易关联资产或现金账户不存在');
  if(Number(a.version||0)!==Number(t.asset_version_after)||Number(cash.version||0)!==Number(t.cash_version_after))throw Error('该交易之后已有其他资产操作，不能直接删除；请保留记录并通过新交易调整');
- const reverse=decimal(t.cash_change||'0').negated().toFixed();
- await env.DB.batch([
+ let loan=null;if(t.margin_account_id){if(t.before_loan_quantity===null||t.loan_version_after===null||!t.loan_asset_id)throw Error('该融资交易没有融资负债恢复基准，不能安全删除');loan=await env.DB.prepare('SELECT * FROM assets WHERE id=?').bind(t.loan_asset_id).first();if(!loan||Number(loan.version||0)!==Number(t.loan_version_after))throw Error('该交易之后融资负债已有其他操作，不能直接删除')}
+ const reverse=decimal(t.cash_change||'0').negated().toFixed(),statements=[
   env.DB.prepare('UPDATE assets SET quantity=?,cost=?,version=version+1 WHERE id=? AND version=?').bind(t.before_quantity,t.before_cost,a.id,a.version),
   env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=?').bind(t.before_cash_quantity,cash.id,cash.version),
-  fundChangeStatement(env,{day:day(),action:'删除',category:'证券交易',entity_id:a.id,entity_name:a.name,account:a.account,currency:a.currency,amount_before:cash.quantity,amount_after:t.before_cash_quantity,amount_delta:reverse,quantity_before:cash.quantity,quantity_after:t.before_cash_quantity,description:'删除交易并恢复录入前的持仓成本及现金余额；原交易日 '+t.day,reference_id:id}),
-  env.DB.prepare('DELETE FROM trades WHERE id=?').bind(id)
- ]);
- return json({ok:true});
+  fundChangeStatement(env,{day:day(),action:'删除',category:'证券交易',entity_id:a.id,entity_name:a.name,account:a.account,currency:a.currency,amount_before:cash.quantity,amount_after:t.before_cash_quantity,amount_delta:reverse,quantity_before:cash.quantity,quantity_after:t.before_cash_quantity,description:'删除交易并恢复录入前的持仓成本及现金余额；原交易日 '+t.day,reference_id:id})
+ ];
+ if(loan){const before=decimal(t.before_loan_quantity),current=decimal(loan.quantity),change=decimal(t.loan_change||'0');statements.push(env.DB.prepare('UPDATE assets SET quantity=?,version=version+1 WHERE id=? AND version=?').bind(before.toFixed(),loan.id,loan.version));if(!change.isZero()){statements.push(env.DB.prepare('INSERT INTO margin_transactions(id,margin_account_id,day,type,amount,principal_before,principal_after,reference_id,description,created_at) VALUES(?,?,?,'REVERSAL',?,?,?,?,?,?)').bind(crypto.randomUUID(),t.margin_account_id,day(),change.abs().toFixed(),current.toFixed(),before.toFixed(),id,'删除证券交易，冲回原融资借款/还款',new Date().toISOString()));statements.push(fundChangeStatement(env,{action:'冲回',category:'融资本金',entity_id:loan.id,entity_name:loan.name,account:a.account,currency:a.currency,amount_before:current.toFixed(),amount_after:before.toFixed(),amount_delta:change.toFixed(),description:'删除证券交易，恢复原融资本金；不涉及利息',reference_id:id}))}}
+ statements.push(env.DB.prepare('DELETE FROM trades WHERE id=?').bind(id));await env.DB.batch(statements);return json({ok:true});
 }
 if(p==='/api/dividend-events'&&m==='GET')return json(await rows(env.DB,'SELECT e.*,a.name asset_name,a.symbol,a.quantity current_quantity FROM dividend_events e JOIN assets a ON a.id=e.asset_id ORDER BY e.pay_date DESC,e.ex_date DESC'));
 if(p==='/api/dividend-events'&&m==='POST'){
@@ -289,7 +310,7 @@ if(p==='/api/dividends'&&m==='POST'){
  if(!['CN','HK','US'].includes(a.market))throw Error('只有证券资产可以登记分红');
  const d=validateDividend(x),dayValue=String(x.day||'');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(dayValue)||Number.isNaN(Date.parse(dayValue+'T00:00:00Z')))throw Error('分红到账日期无效');
- const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency=?",a.account,a.currency);
+ const cashRows=await rows(env.DB,"SELECT * FROM assets WHERE market='CASH' AND account=? AND currency=? AND COALESCE(asset_type,'现金')<>'负债'",a.account,a.currency);
  if(cashRows.length!==1)throw Error(cashRows.length?'同一账户和币种存在多个现金资产，请先整理':'请先在同一账户创建对应币种的现金资产');
  const cash=cashRows[0],movement=cashForDividend(d.net,cash.quantity),nextCash=decimal(movement.balance),cashVersion=Number(cash.version||0),assetVersion=Number(a.version||0),id=crypto.randomUUID();
  await env.DB.batch([
