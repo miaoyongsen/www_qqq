@@ -28,7 +28,7 @@ const markets={CN:'CNY',HK:'HKD',US:'USD',CRYPTO:'USD',GOLD:'CNY',FUND:'CNY'};
 const currencies=['CNY','USD','HKD','JPY','EUR','GBP','SGD'];
 function asset(x){
  const market=String(x.market),currency=String(x.currency);
- const symbol=String(market==='GOLD'?'AU9999':x.symbol||'').trim().toUpperCase().replace(market==='CRYPTO'?/-USD$/:/$^/,'').replace(market==='CRYPTO'?/^XBT$/:/$^/,'BTC');
+ const symbol=market==='CASH'?'':String(market==='GOLD'?'AU9999':x.symbol||'').trim().toUpperCase().replace(market==='CRYPTO'?/-USD$/:/$^/,'').replace(market==='CRYPTO'?/^XBT$/:/$^/,'BTC');
  const asset_type=market==='FUND'?'场外基金':market==='GOLD'?'实物黄金':market==='CRYPTO'?'数字货币':market==='CASH'?'现金':String(x.asset_type||'证券');
  if(!['CN','HK','US','CRYPTO','GOLD','FUND','MANUAL','CASH'].includes(market)||!currencies.includes(currency)||markets[market]&&markets[market]!==currency)throw Error('市场或币种错误');
  if(!['证券','场内ETF','场外基金','实物黄金','数字货币','国债逆回购','银行存款','现金','理财','其他资产','负债'].includes(asset_type))throw Error('资产类别无效');
@@ -72,7 +72,7 @@ async function inventory(env){
   const quote_status=manual?'manual_valuation':!quote?'missing':quote_stale?'stale':quote_session;
   const daily_pnl=quote?.previous_close&&price_valid&&rate_valid?value(x.quantity,decimal(price).minus(decimal(quote.previous_close)).toFixed(),rate).times(sign).toFixed():null;
   const holding_pnl=x.market==='CASH'?'0':gross_amount!==null&&cost_amount!==null?gross_amount.minus(cost_amount).toFixed():null;
-  return {...x,margin_principal,price:price??null,rate:rate??null,quote:quote??null,fx:fx??null,quote_stale,fx_stale,quote_age_minutes,fx_age_minutes,quote_session,quote_status,market_clock,daily_pnl,gross_amount:gross_amount?.toFixed()??null,financing_value:financing_value?.toFixed()??null,own_cost_basis:equity?.ownCapital??null,amount:equity?.netValue??null,holding_pnl,holding_return_pct:equity?.returnPct??null};
+  return {...x,symbol:x.market==='CASH'?'':x.symbol,margin_principal,price:price??null,rate:rate??null,quote:quote??null,fx:fx??null,quote_stale,fx_stale,quote_age_minutes,fx_age_minutes,quote_session,quote_status,market_clock,daily_pnl,gross_amount:gross_amount?.toFixed()??null,financing_value:financing_value?.toFixed()??null,own_cost_basis:equity?.ownCapital??null,amount:equity?.netValue??null,holding_pnl,holding_return_pct:equity?.returnPct??null};
  });
  const complete=details.every(x=>x.amount!==null);
  return {details,complete,total:complete?money(total(details.map(x=>decimal(x.amount)))):null};
