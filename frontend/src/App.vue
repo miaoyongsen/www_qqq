@@ -52,7 +52,9 @@ const dividendForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),g
 const editingId = ref('');
 const assetForm = ref({name:'',asset_type:'证券',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1',sector:'未分类'});
 const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''});
-const settingForm = ref({year_start:''});
+const settingForm = ref({year:new Date(Date.now()+28800000).toISOString().slice(0,4),year_start:''});
+const annualSettings=ref(null);
+async function loadAnnualSettings(){const y=String(settingForm.value.year);if(!/^\d{4}$/.test(y))return;try{const result=await api('settings?year='+y);if(String(settingForm.value.year)!==y)return;annualSettings.value=result;settingForm.value.year_start=result.year_start??'';}catch(e){setMessage(errorText(e));}}
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
 const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益日历','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','交易日历','行情日志','系统设置'];
@@ -110,6 +112,7 @@ async function loadPage(){
     else if(page.value==='收益日历') returnsCalendar.value=(await api('returns-calendar?month='+calendarMonth.value)).days;
     else if(page.value==='收益率分析') returnsData.value=await api('returns?period='+returnsPeriod.value);
     else if(page.value==='资产配置分析') allocation.value=await api('allocation');
+    else if(page.value==='系统设置') await loadAnnualSettings();
   } catch(e){setMessage(errorText(e));}
   finally {loading.value=false;}
 }
@@ -224,7 +227,7 @@ async function probeQuotes(){
   catch(e){setMessage(errorText(e));}
 }
 async function saveSettings(){
-  try {await api('settings','POST',settingForm.value);setMessage('设置已保存');}
+  try {await api('settings','POST',settingForm.value);await loadAnnualSettings();setMessage('年度基准已保存');}
   catch(e){setMessage(errorText(e));}
 }
 async function exportBackup(){
@@ -498,7 +501,7 @@ onUnmounted(()=>clearInterval(timer));
       </template>
 
       <template v-else-if="page==='系统设置'">
-        <section class="panel"><h2>年度基准</h2><form class="form-grid" @submit.prevent="saveSettings"><label>年初总资产（人民币）<input v-model="settingForm.year_start" inputmode="decimal" required></label><div class="form-actions"><button>保存设置</button></div></form></section>
+        <section class="panel"><h2>年度基准</h2><form class="form-grid" @submit.prevent="saveSettings"><label>年份<input v-model="settingForm.year" type="number" min="1900" max="9999" required @change="loadAnnualSettings"></label><label>自定义年初总资产（人民币）<input v-model="settingForm.year_start" inputmode="decimal" placeholder="留空使用1月1日快照"></label><div class="form-actions"><button>保存设置</button></div></form><p class="muted">优先使用所选年份的自定义金额；清空后保存即恢复自动基准。</p><div v-if="annualSettings" class="table-wrap"><table><thead><tr><th>1月1日快照</th><th>实际采用基准</th><th>来源</th></tr></thead><tbody><tr><td>{{amount(annualSettings.snapshot)}}</td><td>{{amount(annualSettings.effective)}}</td><td>{{({custom:'自定义',snapshot:'1月1日快照',missing:'缺少基准'})[annualSettings.source]}}</td></tr></tbody></table><table v-if="annualSettings.configured.length"><thead><tr><th>已设置年份</th><th>自定义金额</th><th>操作</th></tr></thead><tbody><tr v-for="x in annualSettings.configured" :key="x.year"><td>{{x.year}}</td><td>{{amount(x.year_start)}}</td><td><button class="small" @click="settingForm.year=x.year;loadAnnualSettings()">编辑</button></td></tr></tbody></table></div></section>
         <section class="panel"><h2>数据备份</h2><p class="muted">导出当前资产、行情、快照、流水及设置 JSON。</p><button @click="exportBackup">导出 JSON 备份</button></section>
       </template>
     </main>
