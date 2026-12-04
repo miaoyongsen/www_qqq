@@ -41,7 +41,7 @@ FROM dividends d JOIN assets a ON a.id=d.asset_id;
 INSERT OR IGNORE INTO fund_changes
 (id,day,created_at,action,category,entity_id,entity_name,account,currency,amount_delta,description,reference_id)
 SELECT 'legacy-transfer-'||t.id,t.day,t.created_at,'历史录入','账户划转',t.from_asset_id,
-       f.name||' → '||a.name,f.account,t.currency,'0',
+       f.name||' → '||a.name,f.account,t.currency,CASE WHEN t.fee IS NULL OR CAST(t.fee AS REAL)=0 THEN '0' ELSE '-'||t.fee END,
        '账户内部划转 '||t.amount||'，手续费 '||t.fee||'；转入账户 '||a.account,t.id
 FROM cash_transfers t JOIN assets f ON f.id=t.from_asset_id JOIN assets a ON a.id=t.to_asset_id;
 
