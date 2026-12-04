@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import Decimal from 'decimal.js';
 
 const checkingSession = ref(true);
 const inputToken = ref('');
@@ -70,7 +71,8 @@ const menus = [
  {name:'系统设置',pages:['系统设置']}
 ];
 const activeMenu=computed(()=>menus.find(item=>item.pages.includes(page.value))||menus[0]);
-const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
+const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : (() => { try { const n = new Decimal(String(v)); return n.isFinite() ? n.toFixed(4) : String(v); } catch { return String(v); } })());
+const quantityText = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',early_close:'提前收市',daily_nav:'每日公布净值',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值',deposit_accrual:'存款计息'}[v]||v||'未知');
 const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',holiday:'节假日休市',early_close:'提前收市',daily_nav:'每日公布净值',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率'}[v]||v||'未知');
 const errorText = e => e?.message || '请求失败';
@@ -352,7 +354,7 @@ onUnmounted(()=>clearInterval(timer));
           <section v-else class="panel">
             <div class="panel-heading"><h2>资产明细</h2><span class="muted">报价时段按报价时间识别；市场状态按各交易所当地时钟推断</span></div>
             <div class="table-wrap"><table><thead><tr><th>账户</th><th>资产</th><th>市场</th><th>数量</th><th>价格</th><th>币种</th><th>市场市值（人民币）</th><th>融资金额（USD）</th><th>净计入资产（人民币）</th><th>今日盈亏</th><th>持仓盈亏</th><th>自有资金收益率</th><th>报价时间</th><th>报价年龄</th><th>报价状态</th></tr></thead>
-              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{x.market==='US'?amount(x.margin_principal)+' USD':'—'}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.daily_pnl)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':amount(x.holding_return_pct)+'%'}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td><td>{{x.quote_age_minutes==null?'—':x.quote_age_minutes<60?x.quote_age_minutes+' 分钟':Math.floor(x.quote_age_minutes/60)+' 小时'}}</td><td><span v-if="x.quote_stale||x.fx_stale" class="bad">{{x.fx_stale?'汇率过期':'行情过期'}}</span><span v-else>{{sessionLabel(x.quote_status)}}</span><small v-if="x.market_clock">{{marketStateLabel(x.market_clock.state)}} · {{x.market_clock.local_time}}</small></td></tr></tbody>
+              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{quantityText(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{x.market==='US'?amount(x.margin_principal)+' USD':'—'}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.daily_pnl)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':String(x.holding_return_pct)+'%'}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td><td>{{x.quote_age_minutes==null?'—':x.quote_age_minutes<60?x.quote_age_minutes+' 分钟':Math.floor(x.quote_age_minutes/60)+' 小时'}}</td><td><span v-if="x.quote_stale||x.fx_stale" class="bad">{{x.fx_stale?'汇率过期':'行情过期'}}</span><span v-else>{{sessionLabel(x.quote_status)}}</span><small v-if="x.market_clock">{{marketStateLabel(x.market_clock.state)}} · {{x.market_clock.local_time}}</small></td></tr></tbody>
             </table></div>
           </section>
           <p class="footnote">行情可能存在延迟；免费数据源不保证实时性。当前版本用于资产记录与估值核对，不用于交易执行。</p>
@@ -391,7 +393,7 @@ onUnmounted(()=>clearInterval(timer));
           <div v-for="[account,items] in grouped" :key="account" class="account-detail">
             <div class="account-detail-head"><button type="button" class="account-disclosure" :aria-expanded="expandedAccounts.includes(account)" @click="toggleAccount(account)"><span>{{expandedAccounts.includes(account)?'▾':'▸'}} {{account}}</span><small>{{items.length}} 项资产</small><strong>{{accountTotal(account)}}</strong></button><button class="small secondary" @click="openAssetEditor(account)">新增资产</button></div>
             <div v-if="expandedAccounts.includes(account)" class="table-wrap"><table><thead><tr><th>资产名称</th><th>类别</th><th>市场 / 代码</th><th>行业</th><th>数量</th><th>价格 / 币种</th><th>市场市值（人民币）</th><th>融资金额（USD）</th><th>净计入资产（人民币）</th><th>持仓盈亏</th><th>自有资金收益率</th><th>操作</th></tr></thead><tbody>
-              <tr v-for="x in items" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.market==='DEPOSIT'?'银行存款 · '+x.currency:x.market+' · '+(x.market==='CASH'?x.currency:(x.symbol||'—'))}}<small v-if="x.market==='DEPOSIT'">{{x.deposit_start_date}} 至 {{x.deposit_end_date}} · 年化 {{x.deposit_annual_rate}}%</small></td><td>{{x.sector||'未分类'}}</td><td>{{amount(x.quantity)}}</td><td>{{x.market==='DEPOSIT'?'—':amount(x.price)+' '+x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{x.market==='US'&&x.currency==='USD'?amount(x.margin_principal)+' USD':'—'}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':amount(x.holding_return_pct)+'%'}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
+              <tr v-for="x in items" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.market==='DEPOSIT'?'银行存款 · '+x.currency:x.market+' · '+(x.market==='CASH'?x.currency:(x.symbol||'—'))}}<small v-if="x.market==='DEPOSIT'">{{x.deposit_start_date}} 至 {{x.deposit_end_date}} · 年化 {{x.deposit_annual_rate}}%</small></td><td>{{x.sector||'未分类'}}</td><td>{{quantityText(x.quantity)}}</td><td>{{x.market==='DEPOSIT'?'—':amount(x.price)+' '+x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{x.market==='US'&&x.currency==='USD'?amount(x.margin_principal)+' USD':'—'}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':String(x.holding_return_pct)+'%'}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
             </tbody></table></div>
           </div>
         </section>
@@ -411,7 +413,7 @@ onUnmounted(()=>clearInterval(timer));
         <section class="panel"><div class="panel-heading"><h2>收益事件日历</h2><label>月份<input v-model="calendarMonth" type="month" @change="changeCalendarMonth"></label></div>
           <p class="muted">按实际登记日期展示已到账分红、卖出已实现盈亏、外部资金流水和当日资产快照。没有登记的事件不会推算或补造。</p>
           <div v-if="returnsCalendar.length" class="table-wrap"><table><thead><tr><th>日期</th><th>分红到账</th><th>已实现盈亏</th><th>外部资金流</th><th>资产快照</th><th>每日收益（人民币）</th></tr></thead><tbody>
-            <tr v-for="x in returnsCalendar" :key="x.day"><td>{{x.day}}</td><td><div v-for="d in x.dividends" :key="d.name+d.currency">{{d.name}}：{{d.net_amount}} {{d.currency}}</div><span v-if="!x.dividends.length">—</span></td><td><div v-for="t in x.realized" :key="t.name+t.currency">{{t.name}}：{{t.realized_pnl}} {{t.currency}}</div><span v-if="!x.realized.length">—</span></td><td><div v-for="f in x.flows" :key="f.note+f.amount">{{f.amount}} CNY · {{f.note}}</div><span v-if="!x.flows.length">—</span></td><td>{{x.snapshot??'—'}}</td><td>{{x.daily_pnl==null?'—':amount(x.daily_pnl)}}</td></tr>
+            <tr v-for="x in returnsCalendar" :key="x.day"><td>{{x.day}}</td><td><div v-for="d in x.dividends" :key="d.name+d.currency">{{d.name}}：{{amount(d.net_amount)}} {{d.currency}}</div><span v-if="!x.dividends.length">—</span></td><td><div v-for="t in x.realized" :key="t.name+t.currency">{{t.name}}：{{amount(t.realized_pnl)}} {{t.currency}}</div><span v-if="!x.realized.length">—</span></td><td><div v-for="f in x.flows" :key="f.note+f.amount">{{amount(f.amount)}} CNY · {{f.note}}</div><span v-if="!x.flows.length">—</span></td><td>{{x.snapshot==null?'—':amount(x.snapshot)}}</td><td>{{x.daily_pnl==null?'—':amount(x.daily_pnl)}}</td></tr>
           </tbody></table></div><p v-else class="muted">本月暂无已登记收益事件或资产快照。</p>
         </section>
       </template>
@@ -455,7 +457,7 @@ onUnmounted(()=>clearInterval(timer));
             <div class="form-actions"><button>登记证券交易</button></div>
           </form>
           <form v-else-if="fundEntryTab==='账户划转'" class="form-grid" @submit.prevent="saveTransfer">
-            <label>转出账户<select v-model="transferForm.from_asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>a.market==='CASH'&&a.asset_type!=='负债')" :key="x.id" :value="x.id">{{x.account}} · {{x.name}}（{{x.currency}} {{x.quantity}}）</option></select></label>
+            <label>转出账户<select v-model="transferForm.from_asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>a.market==='CASH'&&a.asset_type!=='负债')" :key="x.id" :value="x.id">{{x.account}} · {{x.name}}（{{x.currency}} {{amount(x.quantity)}}）</option></select></label>
             <label>转入账户<select v-model="transferForm.to_asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>a.market==='CASH'&&a.asset_type!=='负债'&&a.currency===assets.find(z=>z.id===transferForm.from_asset_id)?.currency&&a.id!==transferForm.from_asset_id)" :key="x.id" :value="x.id">{{x.account}} · {{x.name}}（{{x.currency}}）</option></select></label>
             <label>日期<input v-model="transferForm.day" type="date" required></label>
             <label>划转金额<input v-model="transferForm.amount" inputmode="decimal" required></label>
@@ -498,14 +500,14 @@ onUnmounted(()=>clearInterval(timer));
           </form>
         </section>
         <section class="panel"><h2>分红历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>到账日期</th><th>资产</th><th>币种</th><th>税前金额</th><th>税费</th><th>税后到账</th><th>备注</th></tr></thead><tbody>
-          <tr v-for="x in dividends" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.currency}}</td><td>{{x.gross_amount}}</td><td>{{x.tax_amount}}</td><td>{{x.net_amount}}</td><td>{{x.note}}</td></tr>
+          <tr v-for="x in dividends" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{amount(x.tax_amount)}}</td><td>{{amount(x.net_amount)}}</td><td>{{x.note}}</td></tr>
         </tbody></table></div></section>
       </template>
 
       <template v-else-if="page==='分红计划'">
         <section class="panel"><h2>登记预期分红</h2><p class="muted">当前为手动登记，不会自动推断上市公司公告。预计税前金额按登记时持仓数量 × 每股分红计算；实际到账请到「分红记录」单独登记，避免预估金额计入现金。</p>
           <form class="form-grid" @submit.prevent="saveDividendEvent">
-            <label>证券资产<select v-model="dividendEventForm.asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>['CN','HK','US'].includes(a.market))" :key="x.id" :value="x.id">{{x.name}} · {{x.symbol}}（{{x.quantity}}股）</option></select></label>
+            <label>证券资产<select v-model="dividendEventForm.asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>['CN','HK','US'].includes(a.market))" :key="x.id" :value="x.id">{{x.name}} · {{x.symbol}}（{{quantityText(x.quantity)}}股）</option></select></label>
             <label>除权日<input v-model="dividendEventForm.ex_date" type="date" required></label>
             <label>预计派息日<input v-model="dividendEventForm.pay_date" type="date" required></label>
             <label>每股税前分红<input v-model="dividendEventForm.per_share" inputmode="decimal" required placeholder="例如 0.82"></label>
@@ -514,7 +516,7 @@ onUnmounted(()=>clearInterval(timer));
           </form>
         </section>
         <section class="panel"><h2>分红计划列表</h2><div class="table-wrap"><table><thead><tr><th>证券</th><th>除权日</th><th>预计派息日</th><th>每股分红</th><th>登记股数</th><th>预计税前金额</th><th>币种</th><th>状态</th><th>备注</th><th>操作</th></tr></thead><tbody>
-          <tr v-for="x in dividendEvents" :key="x.id"><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.ex_date}}</td><td>{{x.pay_date}}</td><td>{{x.per_share}}</td><td>{{x.expected_shares}}</td><td>{{x.expected_gross}}</td><td>{{x.currency}}</td><td>{{x.status==='planned'?'待派息':x.status==='paid'?'已派息':'已取消'}}</td><td>{{x.note}}</td><td><button v-if="x.status==='planned'" class="small" @click="setDividendEventStatus(x,'paid')">标记已派息</button><button v-if="x.status==='planned'" class="small danger" @click="setDividendEventStatus(x,'cancelled')">取消</button></td></tr>
+          <tr v-for="x in dividendEvents" :key="x.id"><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.ex_date}}</td><td>{{x.pay_date}}</td><td>{{amount(x.per_share)}}</td><td>{{x.expected_shares}}</td><td>{{amount(x.expected_gross)}}</td><td>{{x.currency}}</td><td>{{x.status==='planned'?'待派息':x.status==='paid'?'已派息':'已取消'}}</td><td>{{x.note}}</td><td><button v-if="x.status==='planned'" class="small" @click="setDividendEventStatus(x,'paid')">标记已派息</button><button v-if="x.status==='planned'" class="small danger" @click="setDividendEventStatus(x,'cancelled')">取消</button></td></tr>
         </tbody></table></div></section>
       </template>
 
@@ -529,10 +531,10 @@ onUnmounted(()=>clearInterval(timer));
           <p class="footnote">2026 年三地日历、2027 年港股和美股日历已预置。2027 年 A 股待上交所正式公告后补充；其他年份可在「交易日历」维护。临时休市和个股停牌仍需核验。</p>
         </section>
         <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option><option value="CRYPTO">数字货币</option><option value="GOLD">黄金</option><option value="FUND">场外基金</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
-          <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.name||x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?x.quote.price+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
+          <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.name||x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?amount(x.quote.price)+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
         </section>
-        <section class="panel"><h2>各数据源报价对照</h2><p class="muted">同一证券可能有不同报价时间；请同时核对来源与实际报价时间，不要只看价格数值。</p><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>数据源</th><th>价格</th><th>币种</th><th>实际报价时间</th><th>获取时间</th><th>报价时段</th><th>当前市场</th><th>报价年龄</th><th>质量</th></tr></thead><tbody><tr v-for="x in sourceQuotes" :key="x.market+x.symbol+x.source_id"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source_name}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{sessionLabel(x.session)}}</td><td>{{x.market_clock?marketStateLabel(x.market_clock.state):'—'}}</td><td>{{x.age_minutes<60?x.age_minutes+' 分钟':Math.floor(x.age_minutes/60)+' 小时'}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
-        <section class="panel"><h2>已保存主报价</h2><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>价格</th><th>币种</th><th>数据源</th><th>实际报价时间</th><th>获取时间</th><th>报价时段</th><th>当前市场</th><th>报价年龄</th><th>质量</th></tr></thead><tbody><tr v-for="x in quotes" :key="x.market+x.symbol"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.price}}</td><td>{{x.currency}}</td><td>{{sourceConfigs.find(s=>s.id===x.source)?.name||x.source}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{sessionLabel(x.session)}}</td><td>{{x.market_clock?marketStateLabel(x.market_clock.state):'—'}}</td><td>{{x.age_minutes<60?x.age_minutes+' 分钟':Math.floor(x.age_minutes/60)+' 小时'}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
+        <section class="panel"><h2>各数据源报价对照</h2><p class="muted">同一证券可能有不同报价时间；请同时核对来源与实际报价时间，不要只看价格数值。</p><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>数据源</th><th>价格</th><th>币种</th><th>实际报价时间</th><th>获取时间</th><th>报价时段</th><th>当前市场</th><th>报价年龄</th><th>质量</th></tr></thead><tbody><tr v-for="x in sourceQuotes" :key="x.market+x.symbol+x.source_id"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source_name}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{sessionLabel(x.session)}}</td><td>{{x.market_clock?marketStateLabel(x.market_clock.state):'—'}}</td><td>{{x.age_minutes<60?x.age_minutes+' 分钟':Math.floor(x.age_minutes/60)+' 小时'}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
+        <section class="panel"><h2>已保存主报价</h2><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>价格</th><th>币种</th><th>数据源</th><th>实际报价时间</th><th>获取时间</th><th>报价时段</th><th>当前市场</th><th>报价年龄</th><th>质量</th></tr></thead><tbody><tr v-for="x in quotes" :key="x.market+x.symbol"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{sourceConfigs.find(s=>s.id===x.source)?.name||x.source}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{sessionLabel(x.session)}}</td><td>{{x.market_clock?marketStateLabel(x.market_clock.state):'—'}}</td><td>{{x.age_minutes<60?x.age_minutes+' 分钟':Math.floor(x.age_minutes/60)+' 小时'}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
       </template>
 
       <template v-else-if="page==='数据源管理'">
@@ -549,7 +551,7 @@ onUnmounted(()=>clearInterval(timer));
             </div>
             <div v-if="sourceTestResults[item.id]" class="source-test-result">
               <span v-if="sourceTestResults[item.id].loading">正在测试…</span>
-              <template v-else><b :class="sourceTestResults[item.id].ok?'good':'bad'">{{sourceTestResults[item.id].ok?'测试成功':'测试失败'}}</b><span v-if="sourceTestResults[item.id].quote">价格：{{sourceTestResults[item.id].quote.price}} {{sourceTestResults[item.id].quote.currency}} · 报价时间：{{sourceTestResults[item.id].quote.quoted_at}} · {{sourceTestResults[item.id].ms}}ms</span><span v-else>{{sourceTestResults[item.id].error}}</span></template>
+              <template v-else><b :class="sourceTestResults[item.id].ok?'good':'bad'">{{sourceTestResults[item.id].ok?'测试成功':'测试失败'}}</b><span v-if="sourceTestResults[item.id].quote">价格：{{amount(sourceTestResults[item.id].quote.price)}} {{sourceTestResults[item.id].quote.currency}} · 报价时间：{{sourceTestResults[item.id].quote.quoted_at}} · {{sourceTestResults[item.id].ms}}ms</span><span v-else>{{sourceTestResults[item.id].error}}</span></template>
             </div>
           </div>
         </section>
