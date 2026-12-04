@@ -29,6 +29,7 @@ class MigrationTests(unittest.TestCase):
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(assets)")}
         self.assertIn("version", columns)
         self.assertIn("margin_principal", columns)
+        self.assertTrue({"deposit_start_date", "deposit_end_date", "deposit_annual_rate"}.issubset(columns))
         trade_columns = {r[1] for r in self.db.execute("PRAGMA table_info(trades)")}
         self.assertTrue({"before_quantity", "before_cost", "before_cash_quantity", "margin_account_id", "loan_asset_id", "loan_change", "before_loan_quantity", "loan_version_after"}.issubset(trade_columns))
         self.assertIn("asset_type", columns)
@@ -71,6 +72,16 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT symbol FROM assets WHERE id='real_btc'").fetchone()[0], "BTC")
         finally:
             db.close()
+
+    def test_bank_deposit_terms_are_stored_on_assets(self):
+        self.db.execute(
+            "INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,version,asset_type,deposit_start_date,deposit_end_date,deposit_annual_rate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("deposit", "定期存款", "DEPOSIT", "", "USD", "10000", "1", "Bank", None, 0, "银行存款", "2026-01-01", "2027-01-01", "2.5"),
+        )
+        row = self.db.execute(
+            "SELECT market,currency,quantity,deposit_start_date,deposit_end_date,deposit_annual_rate FROM assets WHERE id='deposit'"
+        ).fetchone()
+        self.assertEqual(row, ("DEPOSIT", "USD", "10000", "2026-01-01", "2027-01-01", "2.5"))
 
     def test_asset_financing_defaults_to_zero_and_is_stored_per_position(self):
         self.db.execute(
