@@ -57,7 +57,17 @@ const annualSettings=ref(null);
 async function loadAnnualSettings(){const y=String(settingForm.value.year);if(!/^\d{4}$/.test(y))return;try{const result=await api('settings?year='+y);if(String(settingForm.value.year)!==y)return;annualSettings.value=result;settingForm.value.year_start=result.year_start??'';}catch(e){setMessage(errorText(e));}}
 const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
 const probeResult = ref([]);
-const menus = ['资产总览','资产管理','账户管理','账户汇总','交易记录','分红记录','分红计划','现金划转','收益分析','收益日历','收益率分析','资产配置分析','资金流水','资产快照','行情中心','数据源管理','交易日历','行情日志','系统设置'];
+const menus = [
+ {name:'资产总览',pages:['资产总览']},
+ {name:'资产管理',pages:['资产管理','账户管理','账户汇总']},
+ {name:'交易与流水',pages:['交易记录','现金划转','资金流水']},
+ {name:'分红管理',pages:['分红记录','分红计划']},
+ {name:'收益分析',pages:['收益分析','收益日历','收益率分析']},
+ {name:'资产分析',pages:['资产配置分析','资产快照']},
+ {name:'行情管理',pages:['行情中心','数据源管理','交易日历','行情日志']},
+ {name:'系统设置',pages:['系统设置']}
+];
+const activeMenu=computed(()=>menus.find(item=>item.pages.includes(page.value))||menus[0]);
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',early_close:'提前收市',daily_nav:'每日公布净值',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值'}[v]||v||'未知');
 const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',holiday:'节假日休市',early_close:'提前收市',daily_nav:'每日公布净值',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率'}[v]||v||'未知');
@@ -269,10 +279,11 @@ onUnmounted(()=>clearInterval(timer));
       </div>
     </header>
     <aside class="sidebar">
-      <button v-for="item in menus" :key="item" :class="{active:page===item}" @click="go(item)">{{item}}</button>
+      <button v-for="item in menus" :key="item.name" :class="{active:activeMenu.name===item.name}" @click="go(item.pages.includes(page)?page:item.pages[0])">{{item.name}}</button>
     </aside>
     <main class="main">
-      <div class="page-heading"><h1>{{page}}</h1><button v-if="page==='资产总览'||page==='行情中心'" @click="refreshQuotes" :disabled="loading">{{loading?'处理中…':'更新行情'}}</button></div>
+      <div class="page-heading"><h1>{{activeMenu.name}}</h1><button v-if="page==='资产总览'||page==='行情中心'" @click="refreshQuotes" :disabled="loading">{{loading?'处理中…':'更新行情'}}</button></div>
+      <nav v-if="activeMenu.pages.length>1" class="section-tabs" aria-label="功能切换"><button v-for="tab in activeMenu.pages" :key="tab" type="button" :aria-pressed="page===tab" :class="{active:page===tab}" @click="go(tab)">{{tab}}</button></nav>
       <p v-if="message" class="notice" role="status">{{message}}</p>
       <div v-if="loading" class="loading">正在加载…</div>
 
@@ -507,3 +518,11 @@ onUnmounted(()=>clearInterval(timer));
     </main>
   </div>
 </template>
+
+<style scoped>
+.section-tabs{display:flex;align-items:center;gap:8px;overflow-x:auto;padding:4px 0 12px;margin:0 0 14px;border-bottom:1px solid rgba(120,140,160,.25);scrollbar-width:thin}
+.section-tabs button{flex:0 0 auto;white-space:nowrap;background:transparent;color:inherit;border:1px solid transparent;border-radius:7px;padding:9px 15px;font-weight:500;opacity:.78}
+.section-tabs button.active{background:#385671;color:#fff;border-color:#385671;opacity:1;font-weight:600}
+.section-tabs button:hover:not(.active){border-color:rgba(120,140,160,.4);opacity:1}
+@media(max-width:760px){.section-tabs{gap:5px;margin-bottom:10px;padding-bottom:8px}.section-tabs button{padding:8px 12px}}
+</style>
