@@ -179,7 +179,7 @@ function showAccount(name){if(!expandedAccounts.value.includes(name))toggleAccou
 function accountTotal(name){const a=accounts.value.find(x=>x.name===name);return a?.complete?amount(a.total_cny)+' CNY':'估值不完整';}
 function openAssetEditor(account){clearAssetForm();if(account)assetForm.value.account=account;assetEditorOpen.value=true;}
 function closeAssetEditor(){clearAssetForm();assetEditorOpen.value=false;}
-function editAsset(item){
+async function editAsset(item){
   assetEditorOpen.value=true;
   editingId.value=item.id;
   assetForm.value={name:item.name,asset_type:item.asset_type||'证券',account:item.account,market:item.market,symbol:item.symbol,currency:item.currency,quantity:item.quantity,cost:item.cost,manual_price:item.manual_price||'1',sector:item.sector||'未分类',margin_principal:'0'};
