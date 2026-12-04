@@ -37,8 +37,6 @@ const dividendEventForm = ref({asset_id:'',ex_date:new Date().toISOString().slic
 const transfers = ref([]);
 const performance = ref(null);
 const accounts = ref([]);
-const marginAccounts = ref([]);
-const marginTransactions = ref([]);
 const sourceConfigs = ref([]);
 const sourceQuotes = ref([]);
 const marketClocks = ref([]);
@@ -182,25 +180,18 @@ function closeAssetEditor(){clearAssetForm();assetEditorOpen.value=false;}
 async function editAsset(item){
   assetEditorOpen.value=true;
   editingId.value=item.id;
-  assetForm.value={name:item.name,asset_type:item.asset_type||'证券',account:item.account,market:item.market,symbol:item.symbol,currency:item.currency,quantity:item.quantity,cost:item.cost,manual_price:item.manual_price||'1',sector:item.sector||'未分类',margin_principal:'0'};
-  if(item.market==='US'&&item.currency==='USD')await loadMarginPrincipal(item.account);
+  assetForm.value={name:item.name,asset_type:item.asset_type||'证券',account:item.account,market:item.market,symbol:item.symbol,currency:item.currency,quantity:item.quantity,cost:item.cost,manual_price:item.manual_price||'1',sector:item.sector||'未分类',margin_principal:item.margin_principal||'0'};
   window.scrollTo({top:0,behavior:'smooth'});
 }
 function clearAssetForm(){
   editingId.value='';
   assetForm.value={name:'',asset_type:'证券',account:'默认账户',market:'CN',symbol:'',currency:'CNY',quantity:'',cost:'0',manual_price:'1',sector:'未分类',margin_principal:'0'};
 }
-async function loadMarginPrincipal(account){
-  const name=String(account||'').trim();if(!name)return;
-  try{const result=await api('margin-principal?account='+encodeURIComponent(name));if(assetForm.value.account===name)assetForm.value.margin_principal=result.principal||'0';}
-  catch(e){setMessage(errorText(e));}
-}
 async function saveAsset(){
   try {
     recognizeAssetSymbol();
     const body={...assetForm.value};
     await api(editingId.value?'assets/'+editingId.value:'assets',editingId.value?'PUT':'POST',body);
-    if(body.market==='US'&&body.currency==='USD')await api('margin-principal','POST',{account_name:body.account,principal:body.margin_principal||'0'});
     closeAssetEditor(); await loadPage(); showAccount(body.account); setMessage('资产已保存');
   } catch(e){setMessage(errorText(e));}
 }
@@ -211,7 +202,7 @@ async function deleteAsset(id){
 }
 
 async function saveTrade(){
-  try {const result=await api('trades','POST',tradeForm.value);await loadFundChangeData();tradeForm.value={...tradeForm.value,quantity:'',price:'',fee:'0',note:''};setMessage('交易已登记；最新持仓 '+result.quantity+'，加权成本 '+result.average_cost+'，现金余额 '+result.cash_balance+'，本次已实现盈亏 '+result.realized_pnl+(result.margin_borrowed&&result.margin_borrowed!=='0'?'；自动融资 '+result.margin_borrowed+' USD':'')+(result.margin_repaid&&result.margin_repaid!=='0'?'；优先偿还本金 '+result.margin_repaid+' USD':''));}
+  try {const result=await api('trades','POST',tradeForm.value);await loadFundChangeData();tradeForm.value={...tradeForm.value,quantity:'',price:'',fee:'0',note:''};setMessage('交易已登记；最新持仓 '+result.quantity+'，加权成本 '+result.average_cost+'，现金余额 '+result.cash_balance+'，本次已实现盈亏 '+result.realized_pnl);}
   catch(e){setMessage(errorText(e));}
 }
 async function saveDividendEvent(){
@@ -346,8 +337,8 @@ onUnmounted(()=>clearInterval(timer));
           </template>
           <section v-else class="panel">
             <div class="panel-heading"><h2>资产明细</h2><span class="muted">报价时段按报价时间识别；市场状态按各交易所当地时钟推断</span></div>
-            <div class="table-wrap"><table><thead><tr><th>账户</th><th>资产</th><th>市场</th><th>数量</th><th>价格</th><th>币种</th><th>人民币市值</th><th>今日盈亏</th><th>持仓盈亏</th><th>报价时间</th><th>报价年龄</th><th>报价状态</th></tr></thead>
-              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.daily_pnl)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td><td>{{x.quote_age_minutes==null?'—':x.quote_age_minutes<60?x.quote_age_minutes+' 分钟':Math.floor(x.quote_age_minutes/60)+' 小时'}}</td><td><span v-if="x.quote_stale||x.fx_stale" class="bad">{{x.fx_stale?'汇率过期':'行情过期'}}</span><span v-else>{{sessionLabel(x.quote_status)}}</span><small v-if="x.market_clock">{{marketStateLabel(x.market_clock.state)}} · {{x.market_clock.local_time}}</small></td></tr></tbody>
+            <div class="table-wrap"><table><thead><tr><th>账户</th><th>资产</th><th>市场</th><th>数量</th><th>价格</th><th>币种</th><th>市场市值（人民币）</th><th>融资金额（USD）</th><th>净计入资产（人民币）</th><th>今日盈亏</th><th>持仓盈亏</th><th>自有资金收益率</th><th>报价时间</th><th>报价年龄</th><th>报价状态</th></tr></thead>
+              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.account}}</td><td>{{x.name}}</td><td>{{x.market}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{amount(x.margin_principal)}} USD</td><td>{{amount(x.amount)}}</td><td>{{amount(x.daily_pnl)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':amount(x.holding_return_pct)+'%'}}</td><td>{{x.quote?.quoted_at||'手动估值'}}</td><td>{{x.quote_age_minutes==null?'—':x.quote_age_minutes<60?x.quote_age_minutes+' 分钟':Math.floor(x.quote_age_minutes/60)+' 小时'}}</td><td><span v-if="x.quote_stale||x.fx_stale" class="bad">{{x.fx_stale?'汇率过期':'行情过期'}}</span><span v-else>{{sessionLabel(x.quote_status)}}</span><small v-if="x.market_clock">{{marketStateLabel(x.market_clock.state)}} · {{x.market_clock.local_time}}</small></td></tr></tbody>
             </table></div>
           </section>
           <p class="footnote">行情可能存在延迟；免费数据源不保证实时性。当前版本用于资产记录与估值核对，不用于交易执行。</p>
@@ -364,15 +355,15 @@ onUnmounted(()=>clearInterval(timer));
           <form class="form-grid" @submit.prevent="saveAsset">
             <label>资产名称<input v-model.trim="assetForm.name" required maxlength="100"></label>
             <label>资产类别<select v-model="assetForm.asset_type"><option v-for="x in ['证券','场内ETF','场外基金','实物黄金','数字货币','国债逆回购','银行存款','现金','理财','其他资产','负债']" :key="x">{{x}}</option></select></label>
-            <label>账户<input v-model.trim="assetForm.account" required maxlength="100" @change="assetForm.market==='US'&&assetForm.currency==='USD'&&loadMarginPrincipal(assetForm.account)"></label>
-            <label>估值方式<select v-model="assetForm.market" @change="assetForm.asset_type=assetForm.market==='CASH'?'现金':assetForm.market==='CRYPTO'?'数字货币':assetForm.market==='GOLD'?'实物黄金':assetForm.market==='FUND'?'场外基金':assetForm.asset_type"><option value="CN">A股行情源</option><option value="HK">港股行情源</option><option value="US">美股行情源</option><option value="CRYPTO">数字货币行情源</option><option value="GOLD">黄金现货（元/克）</option><option value="FUND">场外基金（单位净值）</option><option value="CASH">现金余额</option><option value="MANUAL">手动估值</option></select></label>
+            <label>账户<input v-model.trim="assetForm.account" required maxlength="100"></label>
+            <label>估值方式<select v-model="assetForm.market" @change="assetForm.asset_type=assetForm.market==='CASH'?'现金':assetForm.market==='CRYPTO'?'数字货币':assetForm.market==='GOLD'?'实物黄金':assetForm.market==='FUND'?'场外基金':assetForm.asset_type;if(assetForm.market!=='US'||assetForm.currency!=='USD')assetForm.margin_principal='0'"><option value="CN">A股行情源</option><option value="HK">港股行情源</option><option value="US">美股行情源</option><option value="CRYPTO">数字货币行情源</option><option value="GOLD">黄金现货（元/克）</option><option value="FUND">场外基金（单位净值）</option><option value="CASH">现金余额</option><option value="MANUAL">手动估值</option></select></label>
             <p v-if="assetForm.market==='FUND'" class="muted">输入六位基金代码，数量填写持有份额，成本填写每份成本；使用已公布单位净值，不使用盘中估算净值。</p><p v-if="assetForm.market==='GOLD'" class="muted">黄金按 Au99.99 人民币/克估值，数量填写克数，成本填写每克成本。</p><label>代码 / 行情代码<input v-model.trim="assetForm.symbol" @blur="recognizeAssetSymbol" :disabled="assetForm.market==='CASH'||assetForm.market==='MANUAL'" placeholder="例如 600900 / NVDA / BTC-USD / GC=F"></label>
             <label>行业分类<input v-model.trim="assetForm.sector" maxlength="60" placeholder="例如 公用事业、银行、科技"></label>
-            <label>币种<select v-model="assetForm.currency" @change="assetForm.market==='US'&&assetForm.currency==='USD'&&loadMarginPrincipal(assetForm.account)"><option v-for="c in ['CNY','USD','HKD','JPY','EUR','GBP','SGD']" :key="c">{{c}}</option></select></label>
+            <label>币种<select v-model="assetForm.currency"><option v-for="c in ['CNY','USD','HKD','JPY','EUR','GBP','SGD']" :key="c">{{c}}</option></select></label>
             <label>持有数量 / 现金余额<input v-model="assetForm.quantity" inputmode="decimal" required></label>
             <label>单位成本<input v-model="assetForm.cost" inputmode="decimal" required></label>
-            <label v-if="assetForm.market==='US'&&assetForm.currency==='USD'">融资欠款（美元）<input v-model="assetForm.margin_principal" inputmode="decimal" min="0" placeholder="当前账户融资欠款本金，例如 5000"></label>
-            <p v-if="assetForm.market==='US'&&assetForm.currency==='USD'" class="muted wide">按账户录入当前融资欠款本金（USD），同一美股账户下的所有持仓共用此金额。仅记录本金，不计算利息；A股、港股及其他资产不涉及融资。</p>
+            <label v-if="assetForm.market==='US'&&assetForm.currency==='USD'">融资金额（USD）<input v-model="assetForm.margin_principal" inputmode="decimal" min="0" placeholder="当前账户融资欠款本金，例如 5000"></label>
+            <p v-if="assetForm.market==='US'&&assetForm.currency==='USD'" class="muted wide">仅适用于当前这项美股持仓；该金额从持仓市值中扣除，收益率按自有成本计算。不自动借还款，也不计算利息。</p>
             <label v-if="assetForm.market==='MANUAL'">手动单价<input v-model="assetForm.manual_price" inputmode="decimal" required></label>
             <div class="form-actions"><button type="submit">{{editingId?'保存修改':'添加资产'}}</button><button type="button" class="secondary" @click="closeAssetEditor">取消</button></div>
           </form>
@@ -382,8 +373,8 @@ onUnmounted(()=>clearInterval(timer));
           <p class="muted">点击账户名称展开持仓；现金资产与证券账户同名且币种一致时可联动交易及分红。</p>
           <div v-for="[account,items] in grouped" :key="account" class="account-detail">
             <div class="account-detail-head"><button type="button" class="account-disclosure" :aria-expanded="expandedAccounts.includes(account)" @click="toggleAccount(account)"><span>{{expandedAccounts.includes(account)?'▾':'▸'}} {{account}}</span><small>{{items.length}} 项资产</small><strong>{{accountTotal(account)}}</strong></button><button class="small secondary" @click="openAssetEditor(account)">新增资产</button></div>
-            <div v-if="expandedAccounts.includes(account)" class="table-wrap"><table><thead><tr><th>资产名称</th><th>类别</th><th>市场 / 代码</th><th>行业</th><th>数量</th><th>价格 / 币种</th><th>人民币市值</th><th>持仓盈亏</th><th>操作</th></tr></thead><tbody>
-              <tr v-for="x in items" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.market}} · {{x.symbol||'—'}}</td><td>{{x.sector||'未分类'}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}} {{x.currency}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
+            <div v-if="expandedAccounts.includes(account)" class="table-wrap"><table><thead><tr><th>资产名称</th><th>类别</th><th>市场 / 代码</th><th>行业</th><th>数量</th><th>价格 / 币种</th><th>市场市值（人民币）</th><th>融资金额（USD）</th><th>净计入资产（人民币）</th><th>持仓盈亏</th><th>自有资金收益率</th><th>操作</th></tr></thead><tbody>
+              <tr v-for="x in items" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.market}} · {{x.symbol||'—'}}</td><td>{{x.sector||'未分类'}}</td><td>{{amount(x.quantity)}}</td><td>{{amount(x.price)}} {{x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{amount(x.margin_principal)}} USD</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':amount(x.holding_return_pct)+'%'}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
             </tbody></table></div>
           </div>
         </section>
