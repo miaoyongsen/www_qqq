@@ -56,7 +56,7 @@ test('margin buy does not borrow when cash is sufficient',()=>{
 });
 test('margin sell repays principal first and keeps excess proceeds as cash',()=>{
   assert.deepEqual(marginSellSettlement('10','100','5','0','600'),{cashChange:'395',cashBalance:'395',loanChange:'-600',loanBalance:'0'});
-  assert.deepEqual(marginSellSettlement('10','100','5','0','6000'),{cashChange:'395',cashBalance:'395',loanChange:'-600',loanBalance:'5400'});
+  assert.deepEqual(marginSellSettlement('10','100','5','0','6000'),{cashChange:'0',cashBalance:'0',loanChange:'-995',loanBalance:'5005'});
 });
 test('margin sell can create a small loan only if fees exceed proceeds',()=>{
   assert.deepEqual(marginSellSettlement('1','1','2','10','0'),{cashChange:'0',cashBalance:'10',loanChange:'1',loanBalance:'1'});
