@@ -8,3 +8,7 @@ backups/
 www.log
 .www.pid
 .update.lock
+
+.daily-capture.lock
+.daily-capture-day
+daily-capture.log
