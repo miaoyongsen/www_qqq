@@ -465,6 +465,38 @@ onUnmounted(()=>clearInterval(timer));
         </section>
       </template>
 
+      <template v-else-if="page==='分红记录'">
+        <section class="panel"><h2>登记现金分红</h2><p class="muted">记录税前分红、税费和税后到账。登记后自动增加同账户、同币种的现金余额，不改变证券持仓数量。</p>
+          <form class="form-grid" @submit.prevent="saveDividend">
+            <label>证券资产<select v-model="dividendForm.asset_id" required><option v-for="x in assets.filter(a=>['CN','HK','US'].includes(a.market))" :key="x.id" :value="x.id">{{x.name}} · {{x.symbol}}</option></select></label>
+            <label>到账日期<input v-model="dividendForm.day" type="date" required></label>
+            <label>税前分红金额<input v-model="dividendForm.gross_amount" inputmode="decimal" required></label>
+            <label>税费<input v-model="dividendForm.tax_amount" inputmode="decimal" required></label>
+            <label class="wide">备注<input v-model="dividendForm.note" maxlength="200" placeholder="例如每股派息、派息批次"></label>
+            <div class="form-actions"><button>登记分红</button></div>
+          </form>
+        </section>
+        <section class="panel"><h2>分红历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>到账日期</th><th>资产</th><th>币种</th><th>税前金额</th><th>税费</th><th>税后到账</th><th>备注</th></tr></thead><tbody>
+          <tr v-for="x in dividends" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.currency}}</td><td>{{x.gross_amount}}</td><td>{{x.tax_amount}}</td><td>{{x.net_amount}}</td><td>{{x.note}}</td></tr>
+        </tbody></table></div></section>
+      </template>
+
+      <template v-else-if="page==='分红计划'">
+        <section class="panel"><h2>登记预期分红</h2><p class="muted">当前为手动登记，不会自动推断上市公司公告。预计税前金额按登记时持仓数量 × 每股分红计算；实际到账请到「分红记录」单独登记，避免预估金额计入现金。</p>
+          <form class="form-grid" @submit.prevent="saveDividendEvent">
+            <label>证券资产<select v-model="dividendEventForm.asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>['CN','HK','US'].includes(a.market))" :key="x.id" :value="x.id">{{x.name}} · {{x.symbol}}（{{x.quantity}}股）</option></select></label>
+            <label>除权日<input v-model="dividendEventForm.ex_date" type="date" required></label>
+            <label>预计派息日<input v-model="dividendEventForm.pay_date" type="date" required></label>
+            <label>每股税前分红<input v-model="dividendEventForm.per_share" inputmode="decimal" required placeholder="例如 0.82"></label>
+            <label class="wide">备注<input v-model="dividendEventForm.note" maxlength="200" placeholder="公告来源、币种说明等"></label>
+            <div class="form-actions"><button>登记分红计划</button></div>
+          </form>
+        </section>
+        <section class="panel"><h2>分红计划列表</h2><div class="table-wrap"><table><thead><tr><th>证券</th><th>除权日</th><th>预计派息日</th><th>每股分红</th><th>登记股数</th><th>预计税前金额</th><th>币种</th><th>状态</th><th>备注</th><th>操作</th></tr></thead><tbody>
+          <tr v-for="x in dividendEvents" :key="x.id"><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.ex_date}}</td><td>{{x.pay_date}}</td><td>{{x.per_share}}</td><td>{{x.expected_shares}}</td><td>{{x.expected_gross}}</td><td>{{x.currency}}</td><td>{{x.status==='planned'?'待派息':x.status==='paid'?'已派息':'已取消'}}</td><td>{{x.note}}</td><td><button v-if="x.status==='planned'" class="small" @click="setDividendEventStatus(x,'paid')">标记已派息</button><button v-if="x.status==='planned'" class="small danger" @click="setDividendEventStatus(x,'cancelled')">取消</button></td></tr>
+        </tbody></table></div></section>
+      </template>
+
       <template v-else-if="page==='资产快照'">
         <section class="panel"><h2>资产变化趋势（人民币）</h2><p class="muted">仅展示已成功生成的历史快照；不插值、不补造缺失日期。</p><svg v-if="snapshotPoints" class="trend-chart" viewBox="0 0 800 220" role="img" aria-label="资产历史变化折线图"><line x1="40" y1="180" x2="760" y2="180" stroke="#dbe3ec"/><polyline :points="snapshotPoints" fill="none" stroke="#376b91" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><p v-else class="muted">至少需要两条有效快照才能绘制趋势。</p></section>
         <section class="panel"><div class="panel-heading"><h2>每日资产快照</h2><button @click="makeSnapshot">生成今日快照</button></div><p class="muted">北京时间每天23:50自动更新行情并记录资产与每日收益；周末同样记录。自动快照不被后续手动操作覆盖。</p><div class="table-wrap"><table><thead><tr><th>日期</th><th>总资产（人民币）</th><th>每日收益</th><th>当日净入金</th><th>记录方式</th><th>生成时间</th><th>行情状态</th><th>操作</th></tr></thead><tbody><tr v-for="x in snapshots" :key="x.day"><td>{{x.day}}</td><td>{{amount(x.total)}}</td><td>{{amount(x.daily_pnl)}}</td><td>{{amount(x.external_flow)}}</td><td>{{x.capture_mode==='scheduled'?'自动':'手动'}}</td><td>{{x.created_at}}</td><td :title="x.refresh_note">{{x.refresh_note||'—'}}</td><td><button class="small danger" @click="deleteSnapshot(x.day)">删除</button></td></tr></tbody></table></div></section>
