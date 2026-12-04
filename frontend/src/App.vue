@@ -277,7 +277,7 @@ onUnmounted(()=>clearInterval(timer));
         <template v-if="data">
           <div class="summary-grid">
             <article class="summary-card primary"><span>当前总资产（人民币）</span><strong>{{amount(data.total)}}</strong><small>{{data.complete?'当前估值完整':'存在缺失行情或汇率，暂不汇总'}}</small></article>
-            <article class="summary-card"><span>今日盈亏</span><strong>{{amount(data.daily)}}</strong><small>以最近一个连续交易日快照为基准</small></article>
+            <article class="summary-card"><span>今日盈亏</span><strong>{{amount(data.daily)}}</strong><small>以昨日自然日快照为基准，23:50固定记录</small></article>
             <article class="summary-card"><span>今年总盈亏</span><strong>{{amount(data.yearly)}}</strong><small>按年初基准及资金流水计算</small></article>
           </div>
           <template v-if="page==='账户汇总'">
@@ -333,8 +333,8 @@ onUnmounted(()=>clearInterval(timer));
       <template v-else-if="page==='收益日历'">
         <section class="panel"><div class="panel-heading"><h2>收益事件日历</h2><label>月份<input v-model="calendarMonth" type="month" @change="changeCalendarMonth"></label></div>
           <p class="muted">按实际登记日期展示已到账分红、卖出已实现盈亏、外部资金流水和当日资产快照。没有登记的事件不会推算或补造。</p>
-          <div v-if="returnsCalendar.length" class="table-wrap"><table><thead><tr><th>日期</th><th>分红到账</th><th>已实现盈亏</th><th>外部资金流</th><th>资产快照</th></tr></thead><tbody>
-            <tr v-for="x in returnsCalendar" :key="x.day"><td>{{x.day}}</td><td><div v-for="d in x.dividends" :key="d.name+d.currency">{{d.name}}：{{d.net_amount}} {{d.currency}}</div><span v-if="!x.dividends.length">—</span></td><td><div v-for="t in x.realized" :key="t.name+t.currency">{{t.name}}：{{t.realized_pnl}} {{t.currency}}</div><span v-if="!x.realized.length">—</span></td><td><div v-for="f in x.flows" :key="f.note+f.amount">{{f.amount}} CNY · {{f.note}}</div><span v-if="!x.flows.length">—</span></td><td>{{x.snapshot??'—'}}</td></tr>
+          <div v-if="returnsCalendar.length" class="table-wrap"><table><thead><tr><th>日期</th><th>分红到账</th><th>已实现盈亏</th><th>外部资金流</th><th>资产快照</th><th>每日收益（人民币）</th></tr></thead><tbody>
+            <tr v-for="x in returnsCalendar" :key="x.day"><td>{{x.day}}</td><td><div v-for="d in x.dividends" :key="d.name+d.currency">{{d.name}}：{{d.net_amount}} {{d.currency}}</div><span v-if="!x.dividends.length">—</span></td><td><div v-for="t in x.realized" :key="t.name+t.currency">{{t.name}}：{{t.realized_pnl}} {{t.currency}}</div><span v-if="!x.realized.length">—</span></td><td><div v-for="f in x.flows" :key="f.note+f.amount">{{f.amount}} CNY · {{f.note}}</div><span v-if="!x.flows.length">—</span></td><td>{{x.snapshot??'—'}}</td><td>{{x.daily_pnl==null?'—':amount(x.daily_pnl)}}</td></tr>
           </tbody></table></div><p v-else class="muted">本月暂无已登记收益事件或资产快照。</p>
         </section>
       </template>
@@ -440,7 +440,7 @@ onUnmounted(()=>clearInterval(timer));
 
       <template v-else-if="page==='资产快照'">
         <section class="panel"><h2>资产变化趋势（人民币）</h2><p class="muted">仅展示已成功生成的历史快照；不插值、不补造缺失日期。</p><svg v-if="snapshotPoints" class="trend-chart" viewBox="0 0 800 220" role="img" aria-label="资产历史变化折线图"><line x1="40" y1="180" x2="760" y2="180" stroke="#dbe3ec"/><polyline :points="snapshotPoints" fill="none" stroke="#376b91" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><p v-else class="muted">至少需要两条有效快照才能绘制趋势。</p></section>
-        <section class="panel"><div class="panel-heading"><h2>每日资产快照</h2><button @click="makeSnapshot">生成今日快照</button></div><div class="table-wrap"><table><thead><tr><th>日期</th><th>总资产（人民币）</th><th>生成时间</th><th>操作</th></tr></thead><tbody><tr v-for="x in snapshots" :key="x.day"><td>{{x.day}}</td><td>{{amount(x.total)}}</td><td>{{x.created_at}}</td><td><button class="small danger" @click="deleteSnapshot(x.day)">删除</button></td></tr></tbody></table></div></section>
+        <section class="panel"><div class="panel-heading"><h2>每日资产快照</h2><button @click="makeSnapshot">生成今日快照</button></div><p class="muted">北京时间每天23:50自动更新行情并记录资产与每日收益；周末同样记录。自动快照不被后续手动操作覆盖。</p><div class="table-wrap"><table><thead><tr><th>日期</th><th>总资产（人民币）</th><th>每日收益</th><th>当日净入金</th><th>记录方式</th><th>生成时间</th><th>行情状态</th><th>操作</th></tr></thead><tbody><tr v-for="x in snapshots" :key="x.day"><td>{{x.day}}</td><td>{{amount(x.total)}}</td><td>{{amount(x.daily_pnl)}}</td><td>{{amount(x.external_flow)}}</td><td>{{x.capture_mode==='scheduled'?'自动':'手动'}}</td><td>{{x.created_at}}</td><td :title="x.refresh_note">{{x.refresh_note||'—'}}</td><td><button class="small danger" @click="deleteSnapshot(x.day)">删除</button></td></tr></tbody></table></div></section>
       </template>
 
       <template v-else-if="page==='行情中心'">
