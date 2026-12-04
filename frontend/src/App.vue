@@ -137,7 +137,7 @@ async function loadFundChangeData(){
 const deletedFundRefs=computed(()=>new Set(fundChanges.value.filter(x=>x.action==='删除').map(x=>x.reference_id)));
 function canDeleteFundChange(x){
  if(!x.reference_id||x.action==='删除'||deletedFundRefs.value.has(x.reference_id))return false;
- if(x.category==='证券交易'){const t=trades.value.find(v=>v.id===x.reference_id);return !!t&&t.before_quantity!==null&&t.before_cost!==null&&t.before_cash_quantity!==null&&(!t.margin_account_id||(t.before_loan_quantity!==null&&t.loan_version_after!==null));}
+ if(x.category==='证券交易'){const t=trades.value.find(v=>v.id===x.reference_id);return !!t&&!t.margin_account_id&&t.before_quantity!==null&&t.before_cost!==null&&t.before_cash_quantity!==null;}
  if(x.category==='账户划转'){const t=transfers.value.find(v=>v.id===x.reference_id);return !!t&&t.from_version_after!==null&&t.to_version_after!==null;}
  if(x.category==='外部资金流')return flows.value.some(v=>v.id===x.reference_id);
  if(x.category==='现金分红'){const d=dividends.value.find(v=>v.id===x.reference_id);return !!d&&!!d.cash_asset_id&&d.cash_version_after!==null;}
@@ -362,7 +362,7 @@ onUnmounted(()=>clearInterval(timer));
             <label>币种<select v-model="assetForm.currency"><option v-for="c in ['CNY','USD','HKD','JPY','EUR','GBP','SGD']" :key="c">{{c}}</option></select></label>
             <label>持有数量 / 现金余额<input v-model="assetForm.quantity" inputmode="decimal" required></label>
             <label>单位成本<input v-model="assetForm.cost" inputmode="decimal" required></label>
-            <label v-if="assetForm.market==='US'&&assetForm.currency==='USD'">融资金额（USD）<input v-model="assetForm.margin_principal" inputmode="decimal" min="0" placeholder="当前账户融资欠款本金，例如 5000"></label>
+            <label v-if="assetForm.market==='US'&&assetForm.currency==='USD'">融资金额（USD）<input v-model="assetForm.margin_principal" inputmode="decimal" min="0" placeholder="例如 5000；不使用融资填 0"></label>
             <p v-if="assetForm.market==='US'&&assetForm.currency==='USD'" class="muted wide">仅适用于当前这项美股持仓；该金额从持仓市值中扣除，收益率按自有成本计算。不自动借还款，也不计算利息。</p>
             <label v-if="assetForm.market==='MANUAL'">手动单价<input v-model="assetForm.manual_price" inputmode="decimal" required></label>
             <div class="form-actions"><button type="submit">{{editingId?'保存修改':'添加资产'}}</button><button type="button" class="secondary" @click="closeAssetEditor">取消</button></div>
