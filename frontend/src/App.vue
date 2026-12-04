@@ -234,7 +234,7 @@ async function saveDividend(){
   catch(e){setMessage(errorText(e));}
 }
 async function saveTransfer(){
-  try {const result=await api('cash-transfers','POST',transferForm.value);await loadFundChangeData();transferForm.value={...transferForm.value,amount:'',fee:'0',note:''};setMessage('划转成功；转出余额 '+result.from_balance+'，转入余额 '+result.to_balance);}
+  try {const result=await api('cash-transfers','POST',transferForm.value);await loadFundChangeData();transferForm.value={...transferForm.value,amount:'',fee:'0',note:''};setMessage('划转成功；转出余额 '+amount(result.from_balance)+'，转入余额 '+amount(result.to_balance));}
   catch(e){setMessage(errorText(e));}
 }
 async function saveFlow(){
