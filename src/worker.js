@@ -3,11 +3,12 @@ import {validateTrade,validateDividend,cashForTrade,cashForDividend,cashTransfer
 import {probe,refresh,sourceConfigs,validateSourceConfig,testSource} from './market.js';
 import {modifiedDietz,xirr} from './returns.js';
 import {marketClock,quoteSession} from './market-calendar.js';
+import {calculateDeposit} from './deposit.js';
 const json=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}});
 const day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
 const rows=async(db,sql,...args)=>(await db.prepare(sql).bind(...args).all()).results;
 const manualAssetAmount=a=>{
- const unit=a.market==='CASH'?'1':a.market==='MANUAL'?(a.manual_price||'0'):(a.cost||'0');
+ const unit=['CASH','DEPOSIT'].includes(a.market)?'1':a.market==='MANUAL'?(a.manual_price||'0'):(a.cost||'0');
  const gross=decimal(a.quantity||'0').times(decimal(unit));
  const debt=a.market==='US'&&a.currency==='USD'&&a.asset_type!=='负债'?decimal(a.margin_principal||'0'):decimal('0');
  return (a.asset_type==='负债'?gross.negated():gross.minus(debt)).toFixed();
@@ -28,51 +29,57 @@ const markets={CN:'CNY',HK:'HKD',US:'USD',CRYPTO:'USD',GOLD:'CNY',FUND:'CNY'};
 const currencies=['CNY','USD','HKD','JPY','EUR','GBP','SGD'];
 function asset(x){
  const market=String(x.market),currency=String(x.currency);
- const symbol=market==='CASH'?'':String(market==='GOLD'?'AU9999':x.symbol||'').trim().toUpperCase().replace(market==='CRYPTO'?/-USD$/:/$^/,'').replace(market==='CRYPTO'?/^XBT$/:/$^/,'BTC');
- const asset_type=market==='FUND'?'场外基金':market==='GOLD'?'实物黄金':market==='CRYPTO'?'数字货币':market==='CASH'?'现金':String(x.asset_type||'证券');
- if(!['CN','HK','US','CRYPTO','GOLD','FUND','MANUAL','CASH'].includes(market)||!currencies.includes(currency)||markets[market]&&markets[market]!==currency)throw Error('市场或币种错误');
+ const symbol=['CASH','DEPOSIT'].includes(market)?'':String(market==='GOLD'?'AU9999':x.symbol||'').trim().toUpperCase().replace(market==='CRYPTO'?/-USD$/:/$^/,'').replace(market==='CRYPTO'?/^XBT$/:/$^/,'BTC');
+ const asset_type=market==='FUND'?'场外基金':market==='GOLD'?'实物黄金':market==='CRYPTO'?'数字货币':market==='CASH'?'现金':market==='DEPOSIT'?'银行存款':String(x.asset_type||'证券');
+ if(!['CN','HK','US','CRYPTO','GOLD','FUND','MANUAL','CASH','DEPOSIT'].includes(market)||!currencies.includes(currency)||markets[market]&&markets[market]!==currency)throw Error('市场或币种错误');
  if(!['证券','场内ETF','场外基金','实物黄金','数字货币','国债逆回购','银行存款','现金','理财','其他资产','负债'].includes(asset_type))throw Error('资产类别无效');
  if(market==='CN'&&!/^(SH|SZ|BJ)\d{6}$/.test(symbol)||market==='HK'&&!/^\d{5}$/.test(symbol)||market==='US'&&!/^[A-Z0-9.=^-]{1,20}$/.test(symbol))throw Error('证券代码错误');
  if(market==='CRYPTO'&&!/^[A-Z0-9]{2,12}$/.test(symbol))throw Error('数字货币代码错误');
  if(market==='FUND'&&!/^\d{6}$/.test(symbol))throw Error('基金代码必须为六位数字');
- const quantity=decimal(x.quantity),cost=decimal(x.cost||'0');
+ const quantity=decimal(x.quantity),cost=market==='DEPOSIT'?decimal('1'):decimal(x.cost||'0');
  if(quantity.lt(0)||cost.lt(0))throw Error('数量或成本不能为负');
  const margin_principal=market==='US'&&currency==='USD'&&asset_type!=='负债'?decimal(String(x.margin_principal??'0')):decimal('0');
  if(margin_principal.lt(0))throw Error('融资金额不能为负');
+ const deposit_start_date=market==='DEPOSIT'?String(x.deposit_start_date||''):'';
+ const deposit_end_date=market==='DEPOSIT'?String(x.deposit_end_date||''):'';
+ const deposit_annual_rate=market==='DEPOSIT'?decimal(String(x.deposit_annual_rate??'0')):null;
+ if(market==='DEPOSIT')calculateDeposit(quantity.toFixed(),deposit_annual_rate.toFixed(),deposit_start_date,deposit_end_date,deposit_start_date);
  const manual_price=market==='CASH'?'1':market==='MANUAL'?decimal(x.manual_price).toFixed():null;
  if(manual_price!==null&&decimal(manual_price).lt(0))throw Error('价格不能为负');
  const name=String(x.name||'').trim(),account=String(x.account||'默认账户').trim(),sector=String(x.sector||'未分类').trim();
  if(!name||name.length>100||account.length>100||!sector||sector.length>60)throw Error('名称、账户或行业分类错误');
- return {name,market,symbol,currency,quantity:quantity.toFixed(),cost:cost.toFixed(),account,manual_price,sector,asset_type,margin_principal:margin_principal.toFixed()};
+ return {name,market,symbol,currency,quantity:quantity.toFixed(),cost:cost.toFixed(),account,manual_price,sector,asset_type,margin_principal:margin_principal.toFixed(),deposit_start_date:market==='DEPOSIT'?deposit_start_date:null,deposit_end_date:market==='DEPOSIT'?deposit_end_date:null,deposit_annual_rate:deposit_annual_rate?.toFixed()??null};
 }
 async function inventory(env){
  const assets=await rows(env.DB,'SELECT * FROM assets ORDER BY account,name');
  const quotes=await rows(env.DB,'SELECT * FROM quotes');
  const holidays=await rows(env.DB,'SELECT market,day,name,kind,close_minute,source_url FROM market_holidays');
  const quoteMap=new Map(quotes.map(q=>[q.market+':'+q.symbol,q]));
- const now=Date.now();
+ const now=Date.now(),asOf=day();
  const details=assets.map(x=>{
+  const deposit=x.market==='DEPOSIT';
+  const depositValuation=deposit?calculateDeposit(x.quantity,x.deposit_annual_rate,x.deposit_start_date,x.deposit_end_date,asOf):null;
   const quote=quoteMap.get(x.market+':'+x.symbol),fx=x.currency==='CNY'?null:quoteMap.get('FX:'+x.currency);
-  const manual=x.manual_price!==null&&x.manual_price!==undefined,price=manual?x.manual_price:quote?.price,rate=x.currency==='CNY'?'1':fx?.price;
+  const manual=deposit||x.manual_price!==null&&x.manual_price!==undefined,price=deposit?'1':manual?x.manual_price:quote?.price,rate=x.currency==='CNY'?'1':fx?.price;
   const quote_age_minutes=quote?Math.max(0,Math.floor((now-Date.parse(quote.quoted_at))/60000)):null;
   const fx_age_minutes=fx?Math.max(0,Math.floor((now-Date.parse(fx.quoted_at))/60000)):null;
   const quote_stale=!manual&&!!quote&&now-Date.parse(quote.quoted_at)>(x.market==='CRYPTO'?3600000:x.market==='FUND'?14*86400000:96*3600000);
   const fx_stale=!!fx&&now-Date.parse(fx.quoted_at)>7*86400000;
   const price_valid=manual||!!quote&&!quote_stale,rate_valid=x.currency==='CNY'||!!fx&&!fx_stale;
-  const raw_amount=price!=null&&rate&&price_valid&&rate_valid?value(x.quantity,price,rate):null;
+  const raw_amount=deposit?(rate&&rate_valid?value('1',depositValuation.current_value,rate):null):price!=null&&rate&&price_valid&&rate_valid?value(x.quantity,price,rate):null;
   const sign=x.asset_type==='负债'?-1:1;
   const gross_amount=raw_amount===null?null:raw_amount.times(sign);
   const margin_principal=x.market==='US'&&x.currency==='USD'&&x.asset_type!=='负债'?String(x.margin_principal||'0'):'0';
   const financing_value=rate&&rate_valid?decimal(margin_principal).times(decimal(rate)):null;
-  const cost_amount=rate&&rate_valid?value(x.quantity,x.cost||'0',rate).times(sign):null;
-  const equity= gross_amount!==null&&financing_value!==null&&cost_amount!==null
+  const cost_amount=rate&&rate_valid?value(x.quantity,deposit?'1':x.cost||'0',rate).times(sign):null;
+  const equity=gross_amount!==null&&financing_value!==null&&cost_amount!==null
    ?positionEquity(gross_amount.toFixed(),cost_amount.toFixed(),financing_value.toFixed()):null;
   const market_clock=['CN','HK','US','CRYPTO','GOLD','FUND'].includes(x.market)?marketClock(x.market,now,holidays):null;
-  const quote_session=quote?quoteSession(x.market,quote.quoted_at,holidays):'missing';
-  const quote_status=manual?'manual_valuation':!quote?'missing':quote_stale?'stale':quote_session;
-  const daily_pnl=quote?.previous_close&&price_valid&&rate_valid?value(x.quantity,decimal(price).minus(decimal(quote.previous_close)).toFixed(),rate).times(sign).toFixed():null;
+  const quote_session=deposit?'deposit_accrual':quote?quoteSession(x.market,quote.quoted_at,holidays):'missing';
+  const quote_status=deposit?'deposit_accrual':manual?'manual_valuation':!quote?'missing':quote_stale?'stale':quote_session;
+  const daily_pnl=deposit?(rate&&rate_valid?decimal(depositValuation.daily_interest).times(decimal(rate)).toFixed():null):quote?.previous_close&&price_valid&&rate_valid?value(x.quantity,decimal(price).minus(decimal(quote.previous_close)).toFixed(),rate).times(sign).toFixed():null;
   const holding_pnl=x.market==='CASH'?'0':gross_amount!==null&&cost_amount!==null?gross_amount.minus(cost_amount).toFixed():null;
-  return {...x,symbol:x.market==='CASH'?'':x.symbol,margin_principal,price:price??null,rate:rate??null,quote:quote??null,fx:fx??null,quote_stale,fx_stale,quote_age_minutes,fx_age_minutes,quote_session,quote_status,market_clock,daily_pnl,gross_amount:gross_amount?.toFixed()??null,financing_value:financing_value?.toFixed()??null,own_cost_basis:equity?.ownCapital??null,amount:equity?.netValue??null,holding_pnl,holding_return_pct:equity?.returnPct??null};
+  return {...x,symbol:['CASH','DEPOSIT'].includes(x.market)?'':x.symbol,margin_principal,price:price??null,rate:rate??null,quote:quote??null,fx:fx??null,quote_stale,fx_stale,quote_age_minutes,fx_age_minutes,quote_session,quote_status,market_clock,daily_pnl,gross_amount:gross_amount?.toFixed()??null,financing_value:financing_value?.toFixed()??null,own_cost_basis:equity?.ownCapital??null,amount:equity?.netValue??null,holding_pnl,holding_return_pct:equity?.returnPct??null,deposit_accrued_days:depositValuation?.accrued_days??null,deposit_accrued_interest:depositValuation?.accrued_interest??null,deposit_maturity_amount:depositValuation?.maturity_amount??null,deposit_daily_interest:depositValuation?.daily_interest??null,deposit_term_days:depositValuation?.term_days??null};
  });
  const complete=details.every(x=>x.amount!==null);
  return {details,complete,total:complete?money(total(details.map(x=>decimal(x.amount)))):null};
@@ -140,7 +147,7 @@ if(p==='/api/session'&&m==='GET')return json({ok:true});
 if(p==='/api/overview'&&m==='GET')return json(await overview(env));
 if(p==='/api/allocation'&&m==='GET'){
  const v=await inventory(env),groups={market:new Map(),currency:new Map(),sector:new Map(),type:new Map()};
- const labels={CN:'A股',HK:'港股',US:'美股',CRYPTO:'数字货币',GOLD:'黄金',FUND:'场外基金',CASH:'现金',MANUAL:'手动估值'};
+ const labels={CN:'A股',HK:'港股',US:'美股',CRYPTO:'数字货币',GOLD:'黄金',FUND:'场外基金',DEPOSIT:'银行存款',CASH:'现金',MANUAL:'手动估值'};
  for(const x of v.details){const dimensions=[['market',labels[x.market]||x.market],['currency',x.currency],['type',x.asset_type||'证券']];if(x.market!=='CASH')dimensions.push(['sector',x.sector||'未分类']);for(const [key,label] of dimensions){
   const g=groups[key],item=g.get(label)||{name:label,count:0,value:decimal('0'),complete:true};
   item.count++;if(x.amount===null)item.complete=false;else item.value=item.value.plus(decimal(x.amount));g.set(label,item);
@@ -160,7 +167,7 @@ if(p==='/api/assets'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM ass
 if(p==='/api/assets'&&m==='POST'){
  const x=asset(await req.json()),id=crypto.randomUUID(),base=manualAssetAmount(x);
  await env.DB.batch([
-  env.DB.prepare('INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,sector,asset_type,margin_principal) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,x.sector,x.asset_type,x.margin_principal),
+  env.DB.prepare('INSERT INTO assets(id,name,market,symbol,currency,quantity,cost,account,manual_price,sector,asset_type,margin_principal,deposit_start_date,deposit_end_date,deposit_annual_rate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,x.sector,x.asset_type,x.margin_principal,x.deposit_start_date,x.deposit_end_date,x.deposit_annual_rate),
   fundChangeStatement(env,{action:'新增',category:'资产管理',entity_id:id,entity_name:x.name,account:x.account,currency:x.currency,amount_after:base,amount_delta:base,quantity_after:x.quantity,description:'新增资产；按自有成本金额记录'+(x.margin_principal!=='0'?'；美股融资金额 '+x.margin_principal+' USD':'')+'；不包含行情价格波动',reference_id:id})
  ]);
  return json({id},201)
@@ -190,9 +197,12 @@ if(p.startsWith('/api/assets/')&&(m==='PUT'||m==='DELETE')){
   old.manual_price!==x.manual_price?'手动估值 '+(old.manual_price??'—')+' → '+(x.manual_price??'—'):'',
   old.margin_principal!==x.margin_principal?'美股融资金额 '+(old.margin_principal||'0')+' USD → '+x.margin_principal+' USD':'',
   old.account!==x.account?'账户 '+old.account+' → '+x.account:'',
-  old.currency!==x.currency?'币种 '+old.currency+' → '+x.currency+'（差额不跨币种计算）':''
+  old.currency!==x.currency?'币种 '+old.currency+' → '+x.currency+'（差额不跨币种计算）':'',
+  old.deposit_start_date!==x.deposit_start_date?'存入日期 '+(old.deposit_start_date||'—')+' → '+(x.deposit_start_date||'—'):'',
+  old.deposit_end_date!==x.deposit_end_date?'到期日期 '+(old.deposit_end_date||'—')+' → '+(x.deposit_end_date||'—'):'',
+  old.deposit_annual_rate!==x.deposit_annual_rate?'年化利率 '+(old.deposit_annual_rate||'—')+'% → '+(x.deposit_annual_rate||'—')+'%':''
  ].filter(Boolean).join('；');
- const statements=[env.DB.prepare('UPDATE assets SET name=?,market=?,symbol=?,currency=?,quantity=?,cost=?,account=?,manual_price=?,sector=?,asset_type=?,margin_principal=?,version=version+1 WHERE id=? AND version=?').bind(x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,x.sector,x.asset_type,x.margin_principal,id,old.version||0)];
+ const statements=[env.DB.prepare('UPDATE assets SET name=?,market=?,symbol=?,currency=?,quantity=?,cost=?,account=?,manual_price=?,sector=?,asset_type=?,margin_principal=?,deposit_start_date=?,deposit_end_date=?,deposit_annual_rate=?,version=version+1 WHERE id=? AND version=?').bind(x.name,x.market,x.symbol,x.currency,x.quantity,x.cost,x.account,x.manual_price,x.sector,x.asset_type,x.margin_principal,x.deposit_start_date,x.deposit_end_date,x.deposit_annual_rate,id,old.version||0)];
  if(moneyChanged)statements.push(fundChangeAfterVersionStatement(env,{action:'手动调整',category:'资产金额调整',entity_id:id,entity_name:x.name,account:x.account,currency:old.currency,amount_before:oldBase,amount_after:newBase,amount_delta:delta,quantity_before:old.quantity,quantity_after:x.quantity,description,reference_id:id},id,(old.version||0)+1));
  const result=await env.DB.batch(statements);if(!result[0].meta?.changes)throw Error('资产已被其他操作修改，请刷新后重试');
  return json({ok:true});
