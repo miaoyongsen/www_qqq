@@ -147,7 +147,7 @@ if(p==='/api/session'&&m==='GET')return json({ok:true});
 if(p==='/api/overview'&&m==='GET')return json(await overview(env));
 if(p==='/api/allocation'&&m==='GET'){
  const v=await inventory(env),groups={market:new Map(),currency:new Map(),sector:new Map(),type:new Map()};
- const labels={CN:'A股',HK:'港股',US:'美股',CRYPTO:'数字货币',GOLD:'黄金',FUND:'场外基金',CASH:'现金',MANUAL:'手动估值'};
+ const labels={CN:'A股',HK:'港股',US:'美股',CRYPTO:'数字货币',GOLD:'黄金',FUND:'场外基金',DEPOSIT:'银行存款',CASH:'现金',MANUAL:'手动估值'};
  for(const x of v.details){const dimensions=[['market',labels[x.market]||x.market],['currency',x.currency],['type',x.asset_type||'证券']];if(x.market!=='CASH')dimensions.push(['sector',x.sector||'未分类']);for(const [key,label] of dimensions){
   const g=groups[key],item=g.get(label)||{name:label,count:0,value:decimal('0'),complete:true};
   item.count++;if(x.amount===null)item.complete=false;else item.value=item.value.plus(decimal(x.amount));g.set(label,item);
