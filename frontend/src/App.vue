@@ -71,7 +71,7 @@ const menus = [
  {name:'系统设置',pages:['系统设置']}
 ];
 const activeMenu=computed(()=>menus.find(item=>item.pages.includes(page.value))||menus[0]);
-const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : (() => { try { const n = new Decimal(String(v)); return n.isFinite() ? n.toFixed(4) : String(v); } catch { return String(v); } })());
+const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : (() => { try { const n = new Decimal(String(v)); if (!n.isFinite()) return String(v); const rounded = n.toDecimalPlaces(0, Decimal.ROUND_HALF_UP); return rounded.isZero() ? '0' : rounded.toFixed(0); } catch { return String(v); } })());
 const quantityText = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 function latestFetchTime(x){
   const localValuation=['CASH','MANUAL','DEPOSIT'].includes(x.market);
@@ -402,7 +402,7 @@ onUnmounted(()=>clearInterval(timer));
           <div v-for="[account,items] in grouped" :key="account" class="account-detail">
             <div class="account-detail-head"><button type="button" class="account-disclosure" :aria-expanded="expandedAccounts.includes(account)" @click="toggleAccount(account)"><span>{{expandedAccounts.includes(account)?'▾':'▸'}} {{account}}</span><small>{{items.length}} 项资产</small><strong>{{accountTotal(account)}}</strong></button><button class="small secondary" @click="openAssetEditor(account)">新增资产</button></div>
             <div v-if="expandedAccounts.includes(account)" class="table-wrap"><table><thead><tr><th>资产名称</th><th>类别</th><th>市场 / 代码</th><th>行业</th><th>数量</th><th>价格 / 币种</th><th>市场市值（人民币）</th><th>融资金额（USD）</th><th>净计入资产（人民币）</th><th>持仓盈亏</th><th>自有资金收益率</th><th>操作</th></tr></thead><tbody>
-              <tr v-for="x in items" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.market==='DEPOSIT'?'银行存款 · '+x.currency:x.market+' · '+(x.market==='CASH'?x.currency:(x.symbol||'—'))}}<small v-if="x.market==='DEPOSIT'">{{x.deposit_start_date}} 至 {{x.deposit_end_date}} · 年化 {{x.deposit_annual_rate}}%</small></td><td>{{x.sector||'未分类'}}</td><td>{{quantityText(x.quantity)}}</td><td>{{x.market==='DEPOSIT'?'—':amount(x.price)+' '+x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{x.market==='US'&&x.currency==='USD'?amount(x.margin_principal)+' USD':'—'}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':String(x.holding_return_pct)+'%'}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
+              <tr v-for="x in items" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.market==='DEPOSIT'?'银行存款 · '+x.currency:x.market+' · '+(x.market==='CASH'?x.currency:(x.symbol||'—'))}}<small v-if="x.market==='DEPOSIT'">{{x.deposit_start_date}} 至 {{x.deposit_end_date}} · 年化 {{x.deposit_annual_rate}}%</small></td><td>{{x.sector||'未分类'}}</td><td>{{['CASH','DEPOSIT'].includes(x.market)?amount(x.quantity):quantityText(x.quantity)}}</td><td>{{x.market==='DEPOSIT'?'—':amount(x.price)+' '+x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{x.market==='US'&&x.currency==='USD'?amount(x.margin_principal)+' USD':'—'}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':String(x.holding_return_pct)+'%'}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
             </tbody></table></div>
           </div>
         </section>
