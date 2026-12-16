@@ -71,6 +71,31 @@ const menus = [
  {name:'系统设置',pages:['系统设置']}
 ];
 const activeMenu=computed(()=>menus.find(item=>item.pages.includes(page.value))||menus[0]);
+const navIcons={
+ '资产总览':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+ '资产管理':'M3 7h18v13H3z M3 11h18 M8 7V4h8v3 M16 15h2',
+ '资金变动':'M4 7h15m-4-4 4 4-4 4 M20 17H5m4-4-4 4 4 4',
+ '分红管理':'M4 10h16v11H4z M3 6h18v4H3z M12 6v15 M12 6c-7 0-7-5-3-4 2 0 3 4 3 4 M12 6c7 0 7-5 3-4-2 0-3 4-3 4',
+ '收益分析':'M3 3v18h18 M6 15l5-5 4 3 6-7',
+ '资产分析':'M11 3a9 9 0 1 0 10 10H11z M14 2v8h8a9 9 0 0 0-8-8z',
+ '行情管理':'M5 3v18 M3 8h4v8H3z M12 3v18 M10 5h4v7h-4z M19 3v18 M17 12h4v6h-4z',
+ '系统设置':'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2'
+};
+const pnlClass=v=>hideAmounts.value||v==null||!Number.isFinite(Number(v))?'':Number(v)>0?'pnl-up':Number(v)<0?'pnl-down':'pnl-flat';
+const marketNames={CN:'A股',HK:'港股',US:'美股',CRYPTO:'数字货币',GOLD:'黄金',FUND:'场外基金',DEPOSIT:'银行存款',CASH:'现金',MANUAL:'其他资产'};
+const marketColors={CN:'#5578fa',HK:'#9b75f5',US:'#17a9bd',CRYPTO:'#e7a33a',GOLD:'#d2a24c',FUND:'#a36be7',DEPOSIT:'#29a58c',CASH:'#8b9bb6',MANUAL:'#e27c92'};
+const overviewMix=computed(()=>{
+ if(!data.value?.complete||!Array.isArray(data.value.details))return [];
+ const groups=new Map();
+ for(const x of data.value.details){
+   if(x.amount==null)return [];
+   const n=Number(x.amount);
+   if(!Number.isFinite(n)||n<0)return [];
+   if(n>0)groups.set(x.market,(groups.get(x.market)||0)+n);
+ }
+ const sum=[...groups.values()].reduce((a,b)=>a+b,0);
+ return sum>0?[...groups].sort((a,b)=>b[1]-a[1]).map(([key,value])=>({key,label:marketNames[key]||key,color:marketColors[key]||'#8293ad',share:value/sum*100})): [];
+});
 const amount = v => hideAmounts.value ? '••••••' : (v == null ? '—' : (() => { try { const n = new Decimal(String(v)); if (!n.isFinite()) return String(v); const rounded = n.toDecimalPlaces(0, Decimal.ROUND_HALF_UP); return rounded.isZero() ? '0' : rounded.toFixed(0); } catch { return String(v); } })());
 const quantityText = v => hideAmounts.value ? '••••••' : (v == null ? '—' : String(v));
 function latestFetchTime(x){
@@ -328,7 +353,7 @@ onUnmounted(()=>clearInterval(timer));
 
   <div v-else class="app-shell" :class="{simple}">
     <header class="topbar">
-      <strong class="brand">WWW QQQ</strong>
+      <strong class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-10M15 5h6v6"/></svg></span><span>WWW <b>QQQ</b></span></strong>
       <div class="top-actions">
         <button class="subtle theme-toggle" type="button" @click="toggleTheme" :aria-pressed="darkMode" :aria-label="darkMode?'切换日间模式':'切换夜间模式'">{{darkMode?'☀ 日间':'☾ 夜间'}}</button>
         <button class="subtle" @click="simple=!simple">{{simple?'管理模式':'展示模式'}}</button>
@@ -337,21 +362,22 @@ onUnmounted(()=>clearInterval(timer));
       </div>
     </header>
     <aside class="sidebar">
-      <button v-for="item in menus" :key="item.name" :class="{active:activeMenu.name===item.name}" @click="go(item.pages.includes(page)?page:item.pages[0])">{{item.name}}</button>
+      <button v-for="item in menus" :key="item.name" :class="{active:activeMenu.name===item.name}" :aria-current="activeMenu.name===item.name?'page':undefined" @click="go(item.pages.includes(page)?page:item.pages[0])"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="navIcons[item.name]"/></svg><span>{{item.name}}</span></button>
     </aside>
     <main class="main">
-      <div class="page-heading"><h1>{{activeMenu.name}}</h1><button v-if="page==='资产总览'||page==='资产管理'||page==='行情中心'" @click="refreshQuotes" :disabled="loading">{{loading?'处理中…':'更新行情'}}</button></div>
+      <div class="page-heading"><h1>{{activeMenu.name}}</h1><button class="refresh-button" v-if="page==='资产总览'||page==='资产管理'||page==='行情中心'" @click="refreshQuotes" :disabled="loading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 3M4 16l2 3a8 8 0 0 0 13-4"/></svg>{{loading?'处理中…':'更新行情'}}</button></div>
       <nav v-if="activeMenu.pages.length>1" class="section-tabs" aria-label="功能切换"><button v-for="tab in activeMenu.pages" :key="tab" type="button" :aria-pressed="page===tab" :class="{active:page===tab}" @click="go(tab)">{{tab}}</button></nav>
       <p v-if="message" class="notice" role="status">{{message}}</p>
       <div v-if="loading" class="loading">正在加载…</div>
 
       <template v-if="page==='资产总览'||page==='账户汇总'">
         <template v-if="data">
-          <div class="summary-grid">
-            <article class="summary-card primary"><span>当前总资产（人民币）</span><strong>{{amount(data.total)}}</strong><small>{{data.complete?'当前估值完整':'存在缺失行情或汇率，暂不汇总'}}</small></article>
-            <article class="summary-card"><span>今日盈亏</span><strong>{{amount(data.daily)}}</strong><small>以昨日自然日快照为基准，23:50固定记录</small></article>
-            <article class="summary-card"><span>今年总盈亏</span><strong>{{amount(data.yearly)}}</strong><small>按年初基准及资金流水计算</small></article>
+          <div class="summary-grid overview-grid">
+            <article class="summary-card primary"><div class="metric-head"><span>当前总资产（人民币）</span><span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path :d="navIcons['资产管理']"/></svg></span></div><strong>{{amount(data.total)}}</strong><small class="valuation-status"><i :class="{incomplete:!data.complete}"></i>{{data.complete?'当前估值完整':'存在缺失行情或汇率，暂不汇总'}}</small></article>
+            <article class="summary-card daily-card"><div class="metric-head"><span>今日盈亏</span><span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path :d="navIcons['收益分析']"/></svg></span></div><strong :class="pnlClass(data.daily)">{{amount(data.daily)}}</strong><small>以昨日自然日快照为基准，23:50固定记录</small></article>
+            <article class="summary-card yearly-card"><div class="metric-head"><span>今年总盈亏</span><span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v16H4z M4 9h16 M8 3v4 M16 3v4 M8 17l3-3 2 2 3-3"/></svg></span></div><strong :class="pnlClass(data.yearly)">{{amount(data.yearly)}}</strong><small>按年初基准及资金流水计算</small></article>
           </div>
+          <section v-if="page==='资产总览'&&!hideAmounts&&overviewMix.length" class="panel overview-mix"><div class="panel-heading"><h2>资产构成</h2><span class="muted">按净资产 · 人民币折算</span></div><div class="mix-track" aria-hidden="true"><span v-for="x in overviewMix" :key="x.key" :style="{width:x.share+'%',background:x.color}" :title="x.label+' '+x.share.toFixed(1)+'%'"></span></div><div class="mix-legend"><span v-for="x in overviewMix" :key="x.key"><i :style="{background:x.color}"></i>{{x.label}} <b>{{x.share.toFixed(1)}}%</b></span></div></section>
           <template v-if="page==='账户汇总'">
             <section v-for="[account,items] in grouped" :key="account" class="panel">
               <h2>{{account}}</h2>
@@ -363,7 +389,7 @@ onUnmounted(()=>clearInterval(timer));
           <section v-else class="panel">
             <div class="panel-heading"><h2>资产明细</h2><span class="muted">最近获取时间为当前采用行情的采集时间（北京时间）</span></div>
             <div class="table-wrap"><table><thead><tr><th>资产</th><th>今日盈亏</th><th>最近获取时间</th></tr></thead>
-              <tbody><tr v-for="x in data.details" :key="x.id"><td>{{x.name}}</td><td>{{amount(x.daily_pnl)}}</td><td>{{latestFetchTime(x)}}</td></tr></tbody>
+              <tbody><tr v-for="x in data.details" :key="x.id"><td><span class="asset-identity"><span class="asset-avatar" :style="{background:marketColors[x.market]||'#8293ad'}" aria-hidden="true">{{(x.name||'·').slice(0,1)}}</span><span>{{x.name}}</span></span></td><td><span class="pnl-value" :class="pnlClass(x.daily_pnl)">{{amount(x.daily_pnl)}}</span></td><td class="quote-time">{{latestFetchTime(x)}}</td></tr></tbody>
             </table></div>
           </section>
           <p class="footnote">行情可能存在延迟；免费数据源不保证实时性。当前版本用于资产记录与估值核对，不用于交易执行。</p>
@@ -402,7 +428,7 @@ onUnmounted(()=>clearInterval(timer));
           <div v-for="[account,items] in grouped" :key="account" class="account-detail">
             <div class="account-detail-head"><button type="button" class="account-disclosure" :aria-expanded="expandedAccounts.includes(account)" @click="toggleAccount(account)"><span>{{expandedAccounts.includes(account)?'▾':'▸'}} {{account}}</span><small>{{items.length}} 项资产</small><strong>{{accountTotal(account)}}</strong></button><button class="small secondary" @click="openAssetEditor(account)">新增资产</button></div>
             <div v-if="expandedAccounts.includes(account)" class="table-wrap"><table><thead><tr><th>资产名称</th><th>类别</th><th>市场 / 代码</th><th>行业</th><th>数量</th><th>价格 / 币种</th><th>市场市值（人民币）</th><th>融资金额（USD）</th><th>净计入资产（人民币）</th><th>持仓盈亏</th><th>自有资金收益率</th><th>操作</th></tr></thead><tbody>
-              <tr v-for="x in items" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.market==='DEPOSIT'?'银行存款 · '+x.currency:x.market+' · '+(x.market==='CASH'?x.currency:(x.symbol||'—'))}}<small v-if="x.market==='DEPOSIT'">{{x.deposit_start_date}} 至 {{x.deposit_end_date}} · 年化 {{x.deposit_annual_rate}}%</small></td><td>{{x.sector||'未分类'}}</td><td>{{['CASH','DEPOSIT'].includes(x.market)?amount(x.quantity):quantityText(x.quantity)}}</td><td>{{x.market==='DEPOSIT'?'—':amount(x.price)+' '+x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{x.market==='US'&&x.currency==='USD'?amount(x.margin_principal)+' USD':'—'}}</td><td>{{amount(x.amount)}}</td><td>{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':String(x.holding_return_pct)+'%'}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
+              <tr v-for="x in items" :key="x.id"><td>{{x.name}}</td><td>{{x.asset_type||'证券'}}</td><td>{{x.market==='DEPOSIT'?'银行存款 · '+x.currency:x.market+' · '+(x.market==='CASH'?x.currency:(x.symbol||'—'))}}<small v-if="x.market==='DEPOSIT'">{{x.deposit_start_date}} 至 {{x.deposit_end_date}} · 年化 {{x.deposit_annual_rate}}%</small></td><td>{{x.sector||'未分类'}}</td><td>{{['CASH','DEPOSIT'].includes(x.market)?amount(x.quantity):quantityText(x.quantity)}}</td><td>{{x.market==='DEPOSIT'?'—':amount(x.price)+' '+x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{x.market==='US'&&x.currency==='USD'?amount(x.margin_principal)+' USD':'—'}}</td><td>{{amount(x.amount)}}</td><td :class="pnlClass(x.holding_pnl)">{{amount(x.holding_pnl)}}</td><td>{{x.holding_return_pct==null?'—':String(x.holding_return_pct)+'%'}}</td><td><button class="small" @click="editAsset(x)">编辑</button><button class="small danger" @click="deleteAsset(x.id)">删除</button></td></tr>
             </tbody></table></div>
           </div>
         </section>
@@ -422,7 +448,7 @@ onUnmounted(()=>clearInterval(timer));
         <section class="panel"><div class="panel-heading"><h2>收益事件日历</h2><label>月份<input v-model="calendarMonth" type="month" @change="changeCalendarMonth"></label></div>
           <p class="muted">按实际登记日期展示已到账分红、卖出已实现盈亏、外部资金流水和当日资产快照。没有登记的事件不会推算或补造。</p>
           <div v-if="returnsCalendar.length" class="table-wrap"><table><thead><tr><th>日期</th><th>分红到账</th><th>已实现盈亏</th><th>外部资金流</th><th>资产快照</th><th>每日收益（人民币）</th></tr></thead><tbody>
-            <tr v-for="x in returnsCalendar" :key="x.day"><td>{{x.day}}</td><td><div v-for="d in x.dividends" :key="d.name+d.currency">{{d.name}}：{{amount(d.net_amount)}} {{d.currency}}</div><span v-if="!x.dividends.length">—</span></td><td><div v-for="t in x.realized" :key="t.name+t.currency">{{t.name}}：{{amount(t.realized_pnl)}} {{t.currency}}</div><span v-if="!x.realized.length">—</span></td><td><div v-for="f in x.flows" :key="f.note+f.amount">{{amount(f.amount)}} CNY · {{f.note}}</div><span v-if="!x.flows.length">—</span></td><td>{{x.snapshot==null?'—':amount(x.snapshot)}}</td><td>{{x.daily_pnl==null?'—':amount(x.daily_pnl)}}</td></tr>
+            <tr v-for="x in returnsCalendar" :key="x.day"><td>{{x.day}}</td><td><div v-for="d in x.dividends" :key="d.name+d.currency">{{d.name}}：{{amount(d.net_amount)}} {{d.currency}}</div><span v-if="!x.dividends.length">—</span></td><td><div v-for="t in x.realized" :key="t.name+t.currency">{{t.name}}：{{amount(t.realized_pnl)}} {{t.currency}}</div><span v-if="!x.realized.length">—</span></td><td><div v-for="f in x.flows" :key="f.note+f.amount">{{amount(f.amount)}} CNY · {{f.note}}</div><span v-if="!x.flows.length">—</span></td><td>{{x.snapshot==null?'—':amount(x.snapshot)}}</td><td :class="pnlClass(x.daily_pnl)">{{x.daily_pnl==null?'—':amount(x.daily_pnl)}}</td></tr>
           </tbody></table></div><p v-else class="muted">本月暂无已登记收益事件或资产快照。</p>
         </section>
       </template>
