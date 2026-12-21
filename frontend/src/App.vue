@@ -37,6 +37,7 @@ const dividendEvents = ref([]);
 const dividendEventForm = ref({asset_id:'',ex_date:new Date().toISOString().slice(0,10),pay_date:'',per_share:'',note:''});
 const transfers = ref([]);
 const performance = ref(null);
+const performanceOverview = ref(null);
 const accounts = ref([]);
 const sourceConfigs = ref([]);
 const sourceQuotes = ref([]);
@@ -156,7 +157,7 @@ async function loadPage(){
     else if(page.value==='分红记录') { assets.value=await api('assets'); dividends.value=await api('dividends'); if(!dividendForm.value.asset_id&&assets.value.length)dividendForm.value.asset_id=assets.value[0].id; }
     else if(page.value==='分红计划') { assets.value=await api('assets'); dividendEvents.value=await api('dividend-events'); if(!dividendEventForm.value.asset_id&&assets.value.length)dividendEventForm.value.asset_id=assets.value.find(a=>['CN','HK','US'].includes(a.market))?.id||''; }
     else if(page.value==='现金划转') { assets.value=await api('assets'); transfers.value=await api('cash-transfers'); }
-    else if(page.value==='收益分析') performance.value=await api('performance');
+    else if(page.value==='收益分析') { performance.value=null;performanceOverview.value=null;const [summary,history]=await Promise.all([api('overview'),api('performance')]);performanceOverview.value=summary;performance.value=history; }
     else if(page.value==='收益日历') returnsCalendar.value=(await api('returns-calendar?month='+calendarMonth.value)).days;
     else if(page.value==='收益率分析') returnsData.value=await api('returns?period='+returnsPeriod.value);
     else if(page.value==='资产配置分析') allocation.value=await api('allocation');
@@ -442,6 +443,37 @@ onUnmounted(()=>clearInterval(timer));
           <section class="panel"><h2>按资产类别分布</h2><div v-for="x in allocation.type" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.type,x)+'%'}"></div></div><small>{{allocationShare(allocation.type,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
           <section class="panel"><h2>按行业分布</h2><p class="muted">行业分类在资产管理中维护；未填写的资产归入「未分类」。</p><div v-for="x in allocation.sector" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.sector,x)+'%'}"></div></div><small>{{allocationShare(allocation.sector,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
         </template>
+      </template>
+
+      <template v-else-if="page==='收益分析'">
+        <div v-if="performanceOverview" class="summary-grid">
+          <article class="summary-card primary"><div class="metric-head"><span>当前净资产（人民币）</span></div><strong>{{amount(performanceOverview.total)}}</strong><small>扣除美股融资及负债</small></article>
+          <article class="summary-card daily-card"><span>今日盈亏（人民币）</span><strong :class="pnlClass(performanceOverview.daily)">{{amount(performanceOverview.daily)}}</strong><small>与资产总览一致；缺少昨日快照时不估算</small></article>
+          <article class="summary-card yearly-card"><span>今年总盈亏（人民币）</span><strong :class="pnlClass(performanceOverview.yearly)">{{amount(performanceOverview.yearly)}}</strong><small>扣除已登记的年度净外部资金流</small></article>
+        </div>
+        <section v-if="performanceOverview" class="panel">
+          <div class="panel-heading"><h2>年度基准（{{performanceOverview.annual_baseline.year}}）</h2><button class="small secondary" @click="go('系统设置')">设置年度基准</button></div>
+          <div class="table-wrap"><table><thead><tr><th>年初资产（人民币）</th><th>基准来源</th><th>行情状态</th></tr></thead><tbody><tr><td>{{amount(performanceOverview.annual_baseline.effective)}}</td><td>{{({custom:'自定义',snapshot:'1月1日快照',missing:'缺少基准'})[performanceOverview.annual_baseline.source]}}</td><td>{{performanceOverview.complete?'估值完整':'估值不完整'}}</td></tr></tbody></table></div>
+          <p class="muted">年度盈亏按当前净资产减去年初基准和已登记净外部资金流计算；分红、已实现交易收益不再重复相加。</p>
+        </section>
+        <template v-if="performance">
+          <section class="panel">
+            <div class="panel-heading"><h2>已实现交易盈亏</h2><span class="muted">全部历史 · 原币种</span></div>
+            <div v-if="performance.realized.length" class="table-wrap"><table><thead><tr><th>币种</th><th>卖出笔数</th><th>已实现盈亏</th></tr></thead><tbody><tr v-for="x in performance.realized" :key="x.currency"><td>{{x.currency}}</td><td>{{x.count}}</td><td :class="pnlClass(x.amount)">{{amount(x.amount)}}</td></tr></tbody></table></div>
+            <p v-else class="muted">暂无已登记的卖出交易。</p>
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><h2>分红收益</h2><span class="muted">全部历史 · 原币种</span></div>
+            <div v-if="performance.dividends.length" class="table-wrap"><table><thead><tr><th>币种</th><th>到账笔数</th><th>税前分红</th><th>税费</th><th>净到账</th></tr></thead><tbody><tr v-for="x in performance.dividends" :key="x.currency"><td>{{x.currency}}</td><td>{{x.count}}</td><td>{{amount(x.gross)}}</td><td>{{amount(x.tax)}}</td><td :class="pnlClass(x.net)">{{amount(x.net)}}</td></tr></tbody></table></div>
+            <p v-else class="muted">暂无已登记的分红到账记录。</p>
+          </section>
+          <section class="panel">
+            <h2>每月分红净到账</h2>
+            <div v-if="performance.monthly_dividends.length" class="table-wrap"><table><thead><tr><th>月份</th><th>币种</th><th>净到账</th></tr></thead><tbody><tr v-for="x in performance.monthly_dividends" :key="x.month+'-'+x.currency"><td>{{x.month}}</td><td>{{x.currency}}</td><td :class="pnlClass(x.net)">{{amount(x.net)}}</td></tr></tbody></table></div>
+            <p v-else class="muted">暂无月度分红记录。</p>
+          </section>
+        </template>
+        <p v-else-if="!loading&&!message" class="muted">暂无可用收益数据。</p>
       </template>
 
       <template v-else-if="page==='收益日历'">
