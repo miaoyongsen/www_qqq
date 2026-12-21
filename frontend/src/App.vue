@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import Decimal from 'decimal.js';
+import {chartGeometry,dayOffset} from '../../src/dashboard.js';
 
 const checkingSession = ref(true);
 const inputToken = ref('');
@@ -24,13 +25,13 @@ applyTheme();
 const loading = ref(false);
 const message = ref('');
 const data = ref(null);
+const dashboardData = ref(null);
+const dashboardRange = ref(30);
 const assets = ref([]);
 const flows = ref([]);
 const fundChanges = ref([]);
 const fundEntryTab = ref('证券交易');
 const snapshots = ref([]);
-const quotes = ref([]);
-const logs = ref([]);
 const trades = ref([]);
 const dividends = ref([]);
 const dividendEvents = ref([]);
@@ -40,10 +41,6 @@ const performance = ref(null);
 const performanceOverview = ref(null);
 const accounts = ref([]);
 const sourceConfigs = ref([]);
-const sourceQuotes = ref([]);
-const marketClocks = ref([]);
-const marketHolidays = ref([]);
-const marketHolidayForm = ref({market:'CN',day:'',name:'',kind:'closed',close_time:'13:00',source_url:''});
 const sourceTestResults = ref({});
 const allocation = ref(null);
 const allocationOpen = ref(false);
@@ -63,14 +60,11 @@ const flowForm = ref({day:new Date().toISOString().slice(0,10),amount:'',note:''
 const settingForm = ref({year:new Date(Date.now()+28800000).toISOString().slice(0,4),year_start:''});
 const annualSettings=ref(null);
 async function loadAnnualSettings(){const y=String(settingForm.value.year);if(!/^\d{4}$/.test(y))return;try{const result=await api('settings?year='+y);if(String(settingForm.value.year)!==y)return;annualSettings.value=result;settingForm.value.year_start=result.year_start??'';}catch(e){setMessage(errorText(e));}}
-const probeForm = ref({market:'CN',symbol:'SH600900',currency:'CNY'});
-const probeResult = ref([]);
 const menus = [
  {name:'资产总览',pages:['资产总览']},
  {name:'资产管理',pages:['资产管理']},
  {name:'资金变动',pages:['资金变动']},
  {name:'收益分析',pages:['收益分析']},
- {name:'行情管理',pages:['行情中心','交易日历','行情日志']},
  {name:'系统设置',pages:['系统设置','数据源管理','分红记录']}
 ];
 const activeMenu=computed(()=>menus.find(item=>item.pages.includes(page.value))||menus[0]);
@@ -79,7 +73,6 @@ const navIcons={
  '资产管理':'M3 7h18v13H3z M3 11h18 M8 7V4h8v3 M16 15h2',
  '资金变动':'M4 7h15m-4-4 4 4-4 4 M20 17H5m4-4-4 4 4 4',
  '收益分析':'M3 3v18h18 M6 15l5-5 4 3 6-7',
- '行情管理':'M5 3v18 M3 8h4v8H3z M12 3v18 M10 5h4v7h-4z M19 3v18 M17 12h4v6h-4z',
  '系统设置':'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2'
 };
 const pnlClass=v=>hideAmounts.value||v==null||!Number.isFinite(Number(v))?'':Number(v)>0?'pnl-up':Number(v)<0?'pnl-down':'pnl-flat';
@@ -108,8 +101,6 @@ function latestFetchTime(x){
   const formatted=new Date(time+8*3600000).toISOString().slice(0,19).replace('T',' ');
   return localValuation?'汇率 '+formatted:formatted;
 }
-const sessionLabel = v => ({regular_market:'正常交易时段',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',outside_session:'非交易时段',early_close:'提前收市',daily_nav:'每日公布净值',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率',missing:'无报价',stale:'报价过期',manual_valuation:'手动估值',deposit_accrual:'存款计息'}[v]||v||'未知');
-const marketStateLabel = v => ({regular:'交易中',pre_market:'盘前',after_hours:'盘后',lunch_break:'午间休市',closed:'常规时段外',weekend:'周末休市',holiday:'节假日休市',early_close:'提前收市',daily_nav:'每日公布净值',gold_reference:'黄金现货参考',continuous:'全天交易',daily_reference:'每日参考汇率'}[v]||v||'未知');
 const errorText = e => e?.message || '请求失败';
 const api = async (path, method='GET', body) => {
   const response = await fetch('/api/'+path, {
@@ -119,7 +110,7 @@ const api = async (path, method='GET', body) => {
     ...(body === undefined ? {} : {body:JSON.stringify(body)})
   });
   const result = await response.json().catch(()=>({error:'服务器返回了无效响应'}));
-  if(response.status===401 && path!=='login'){loggedIn.value=false;data.value=null;}
+  if(response.status===401 && path!=='login'){loggedIn.value=false;data.value=null;dashboardData.value=null;}
   if (!response.ok) throw new Error(result.error || ('HTTP '+response.status));
   return result;
 };
@@ -132,7 +123,7 @@ async function login(){
  finally{inputToken.value='';signingIn.value=false;}
 }
 async function logout(){
- try{await api('logout','POST');loggedIn.value=false;data.value=null;assets.value=[];page.value='资产总览';}
+ try{await api('logout','POST');loggedIn.value=false;data.value=null;dashboardData.value=null;assets.value=[];page.value='资产总览';}
  catch(e){setMessage(errorText(e));}
 }
 async function restoreSession(){
@@ -144,14 +135,11 @@ async function loadPage(){
   if(!loggedIn.value) return;
   loading.value=true; message.value='';
   try {
-    if(page.value==='资产总览'||page.value==='账户汇总') data.value=await api('overview');
+    if(page.value==='资产总览'||page.value==='账户汇总') { await Promise.all([api('overview').then(x=>data.value=x),api('dashboard').then(x=>dashboardData.value=x)]); }
     else if(page.value==='资产管理') { const [a,b]=await Promise.all([api('overview'),api('accounts')]);data.value=a;assets.value=a.details;accounts.value=b; if(allocationOpen.value)await loadAllocationDetails(); }
     else if(page.value==='账户管理') { assets.value=await api('assets'); accounts.value=await api('accounts'); }
     else if(page.value==='资金变动') await loadFundChangeData();
-    else if(page.value==='行情中心') { quotes.value=await api('quotes'); sourceQuotes.value=await api('source-quotes'); sourceConfigs.value=await api('source-configs'); marketClocks.value=await api('market-clock').then(x=>x.markets); }
     else if(page.value==='数据源管理') sourceConfigs.value=await api('source-configs');
-    else if(page.value==='交易日历') marketHolidays.value=await api('market-holidays');
-    else if(page.value==='行情日志') { logs.value=await api('logs'); sourceConfigs.value=await api('source-configs'); }
     else if(page.value==='交易记录') { assets.value=await api('assets'); trades.value=await api('trades'); if(!tradeForm.value.asset_id&&assets.value.length)tradeForm.value.asset_id=assets.value[0].id; }
     else if(page.value==='分红记录') { const [a,d,e]=await Promise.all([api('assets'),api('dividends'),api('dividend-events')]);assets.value=a;dividends.value=d;dividendEvents.value=e;const securities=a.filter(x=>['CN','HK','US'].includes(x.market));if(!securities.some(x=>x.id===dividendForm.value.asset_id))dividendForm.value.asset_id=securities[0]?.id||'';if(!securities.some(x=>x.id===dividendEventForm.value.asset_id))dividendEventForm.value.asset_id=securities[0]?.id||''; }
     else if(page.value==='现金划转') { assets.value=await api('assets'); transfers.value=await api('cash-transfers'); }
@@ -300,7 +288,7 @@ async function deleteSnapshot(day){
 async function refreshQuotes(){
   if(loading.value)return;
   loading.value=true;setMessage('正在更新行情，本次最多处理6个证券或汇率');
-  try {const result=await api('refresh','POST');await loadPage();setMessage('本批采集成功 '+result.filter(x=>x.ok).length+'/'+result.length+'；'+result.filter(x=>!x.ok).map(x=>x.symbol+': '+(x.error||'数据源均失败，请查看行情日志')).join('；'));}
+  try {const result=await api(page.value==='资产总览'?'refresh?dashboard=1':'refresh','POST');await loadPage();setMessage('本批采集成功 '+result.filter(x=>x.ok).length+'/'+result.length+'；'+result.filter(x=>!x.ok).map(x=>x.symbol+': '+(x.error||'数据源均失败，请查看行情日志')).join('；'));}
   catch(e){setMessage(errorText(e));}
   finally{loading.value=false;}
 }
@@ -335,15 +323,6 @@ function beijingTime(value){
   return Number.isFinite(timestamp)?new Date(timestamp+28800000).toISOString().slice(0,19).replace('T',' '):'—';
 }
 const allocationShare=(items,item)=>{if(items.some(x=>!x.complete))return 0;const total=items.reduce((s,x)=>s+(Number(x.value_cny)||0),0);return total>0?Math.max(0,Math.min(100,(Number(item.value_cny)||0)/total*100)):0};
-async function saveMarketHoliday(){
-  try {const [h,m]=marketHolidayForm.value.close_time.split(':').map(Number);const close_minute=marketHolidayForm.value.kind==='early_close'?h*60+m:null;await api('market-holidays','POST',{...marketHolidayForm.value,close_minute});marketHolidays.value=await api('market-holidays');marketHolidayForm.value={...marketHolidayForm.value,name:'',source_url:''};setMessage('交易日历已保存');}
-  catch(e){setMessage(errorText(e));}
-}
-async function deleteMarketHoliday(item){
-  if(!confirm('确定删除 '+item.market+' '+item.day+' '+item.name+' 的日历记录？'))return;
-  try {await api('market-holidays/'+item.market+'/'+item.day,'DELETE');marketHolidays.value=await api('market-holidays');setMessage('交易日历记录已删除');}
-  catch(e){setMessage(errorText(e));}
-}
 async function saveSourceConfig(item){
   try {await api('source-configs/'+item.id,'PUT',{name:item.name,url_template:item.url_template,enabled:item.enabled,priority:Number(item.priority)});sourceConfigs.value=await api('source-configs');setMessage(item.name+' 配置已保存');}
   catch(e){setMessage(errorText(e));}
@@ -352,10 +331,6 @@ async function testSourceConfig(item){
   const samples={CN:{symbol:'SH600900',currency:'CNY'},HK:{symbol:'00700',currency:'HKD'},US:{symbol:'QQQM',currency:'USD'},CRYPTO:{symbol:'BTC',currency:'USD'},GOLD:{symbol:'AU9999',currency:'CNY'},FUND:{symbol:'000001',currency:'CNY'},FX:{symbol:'USD',currency:'CNY'}};
   try {sourceTestResults.value={...sourceTestResults.value,[item.id]:{loading:true}};const result=await api('source-test','POST',{id:item.id,...samples[item.market]});sourceTestResults.value={...sourceTestResults.value,[item.id]:result};sourceConfigs.value=await api('source-configs');}
   catch(e){sourceTestResults.value={...sourceTestResults.value,[item.id]:{ok:false,error:errorText(e)}};}
-}
-async function probeQuotes(){
-  try {probeResult.value=await api('probe','POST',{...probeForm.value,name:'接口测试',quantity:'1',cost:'0'});}
-  catch(e){setMessage(errorText(e));}
 }
 async function saveSettings(){
   try {await api('settings','POST',settingForm.value);await loadAnnualSettings();setMessage('年度基准已保存');}
@@ -368,6 +343,42 @@ async function exportBackup(){
     const a=document.createElement('a');a.href=url;a.download='www-qqq-backup.json';a.click();URL.revokeObjectURL(url);
   } catch(e){setMessage(errorText(e));}
 }
+
+const dashboardFrom=computed(()=>dashboardData.value?dayOffset(dashboardData.value.today,1-dashboardRange.value):'');
+const dashAssetChart=computed(()=>chartGeometry(dashboardData.value?.snapshots||[],'total',dashboardFrom.value,dashboardData.value?.today||''));
+const dashPnlChart=computed(()=>chartGeometry(dashboardData.value?.snapshots||[],'daily_pnl',dashboardFrom.value,dashboardData.value?.today||'',{zero:true}));
+const monthlyPnl=computed(()=>{
+  if(!dashboardData.value)return {amount:null,count:0};
+  const month=dashboardData.value.today.slice(0,7);
+  const values=dashboardData.value.snapshots.filter(x=>x.day.startsWith(month)&&x.daily_pnl!=null).map(x=>new Decimal(x.daily_pnl));
+  return {amount:values.length?values.reduce((sum,v)=>sum.plus(v),new Decimal(0)).toFixed():null,count:values.length};
+});
+const dashboardMarkets=computed(()=>(dashboardData.value?.markets||[]).map(m=>({
+  ...m,spark:chartGeometry(m.history,'price',dashboardFrom.value,dashboardData.value.today,{width:240,height:62,left:5,right:5,top:5,bottom:5})
+})));
+function formatWhole(v){
+  if(v==null)return '—';
+  try{return new Decimal(v).toDecimalPlaces(0,Decimal.ROUND_HALF_UP).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g,',');}catch{return '—';}
+}
+const dashAmount=v=>hideAmounts.value?'••••••':formatWhole(v);
+function marketPrice(item,raw=item.quote?.price){
+  if(raw==null)return '—';
+  try{return item.market==='FX'?new Decimal(raw).toFixed(4):formatWhole(raw);}catch{return '—';}
+}
+function marketMovement(item){
+  const quote=item.quote;
+  if(!quote)return null;
+  const previous=quote.previous_close??item.previous?.price;
+  if(previous==null)return null;
+  try{const prev=new Decimal(previous);if(!prev.gt(0))return null;const pct=new Decimal(quote.price).minus(prev).div(prev).times(100);return {value:pct.toFixed(2),label:quote.previous_close!=null?'较前收':'较上一报价日'};}catch{return null;}
+}
+function quoteDateLabel(item){
+  if(!item.quote)return '暂无有效报价';
+  const freshness=item.quote.day===dashboardData.value?.today?'当日报价':'最近报价';
+  const at=item.quote.quality==='daily_reference'?item.quote.day:beijingTime(item.quote.quoted_at).slice(0,16);
+  return freshness+' · '+at;
+}
+
 const snapshotPoints = computed(()=>{const items=[...snapshots.value].filter(x=>Number.isFinite(Number(x.total))).sort((a,b)=>a.day.localeCompare(b.day));if(items.length<2)return '';const vals=items.map(x=>Number(x.total)),lo=Math.min(...vals),hi=Math.max(...vals),span=hi-lo||1;return vals.map((v,i)=>`${40+i*720/(vals.length-1)},${180-(v-lo)*145/span}`).join(' ')});
 const grouped = computed(()=>{
   const map=new Map();
@@ -403,7 +414,7 @@ onUnmounted(()=>clearInterval(timer));
       <button v-for="item in menus" :key="item.name" :class="{active:activeMenu.name===item.name}" :aria-current="activeMenu.name===item.name?'page':undefined" @click="go(item.pages.includes(page)?page:item.pages[0])"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="navIcons[item.name]"/></svg><span>{{item.name}}</span></button>
     </aside>
     <main class="main">
-      <div class="page-heading"><h1>{{activeMenu.name}}</h1><button class="refresh-button" v-if="page==='资产总览'||page==='资产管理'||page==='行情中心'" @click="refreshQuotes" :disabled="loading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 3M4 16l2 3a8 8 0 0 0 13-4"/></svg>{{loading?'处理中…':'更新行情'}}</button></div>
+      <div class="page-heading"><h1>{{activeMenu.name}}</h1><button class="refresh-button" v-if="page==='资产总览'||page==='资产管理'" @click="refreshQuotes" :disabled="loading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 3M4 16l2 3a8 8 0 0 0 13-4"/></svg>{{loading?'处理中…':'更新行情'}}</button></div>
       <nav v-if="activeMenu.pages.length>1" class="section-tabs" aria-label="功能切换"><button v-for="tab in activeMenu.pages" :key="tab" type="button" :aria-pressed="page===tab" :class="{active:page===tab}" @click="go(tab)">{{tab}}</button></nav>
       <p v-if="message" class="notice" role="status">{{message}}</p>
       <div v-if="loading" class="loading">正在加载…</div>
@@ -414,7 +425,60 @@ onUnmounted(()=>clearInterval(timer));
             <article class="summary-card primary"><div class="metric-head"><span>当前总资产（人民币）</span><span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path :d="navIcons['资产管理']"/></svg></span></div><strong>{{amount(data.total)}}</strong><small class="valuation-status"><i :class="{incomplete:!data.complete}"></i>{{data.complete?'当前估值完整':'存在缺失行情或汇率，暂不汇总'}}</small></article>
             <article class="summary-card daily-card"><div class="metric-head"><span>今日盈亏</span><span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path :d="navIcons['收益分析']"/></svg></span></div><strong :class="pnlClass(data.daily)">{{amount(data.daily)}}</strong><small>以昨日自然日快照为基准，23:50固定记录</small></article>
             <article class="summary-card yearly-card"><div class="metric-head"><span>今年总盈亏</span><span class="metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v16H4z M4 9h16 M8 3v4 M16 3v4 M8 17l3-3 2 2 3-3"/></svg></span></div><strong :class="pnlClass(data.yearly)">{{amount(data.yearly)}}</strong><small>按年初基准及资金流水计算</small></article>
+            <article v-if="page==='资产总览'" class="summary-card monthly-card"><div class="metric-head"><span>本月已记录收益</span><span class="metric-icon" aria-hidden="true">月</span></div><strong :class="pnlClass(monthlyPnl.amount)">{{dashAmount(monthlyPnl.amount)}}</strong><small>已记录 {{monthlyPnl.count}} 天 · 未记录日期不计入</small></article>
           </div>
+          <template v-if="page==='资产总览'">
+            <section class="dashboard-section" aria-label="重点行情">
+              <div class="dashboard-heading"><div><h2>重点行情</h2><small>{{dashboardRange}} 日走势图 · 报价时间（北京时间）</small></div><span v-if="dashboardData" class="market-asof">{{dashboardData.today}}</span></div>
+              <div v-if="dashboardData" class="market-watch-grid">
+                <article v-for="m in dashboardMarkets" :key="m.key" class="watch-card" :style="{'--watch-color':m.color}">
+                  <div class="watch-top"><span class="watch-icon">{{m.icon}}</span><div><b>{{m.label}}</b><small>{{m.key==='FX:USD'?'USD/CNY':m.symbol}}</small></div></div>
+                  <div class="watch-price"><strong>{{marketPrice(m)}}</strong><span>{{m.unit}}</span></div>
+                  <div v-if="marketMovement(m)" class="watch-movement" :class="Number(marketMovement(m).value)>0?'pnl-up':Number(marketMovement(m).value)<0?'pnl-down':'pnl-flat'">{{Number(marketMovement(m).value)>0?'+':''}}{{marketMovement(m).value}}% <small>{{marketMovement(m).label}}</small></div>
+                  <div v-else class="watch-movement muted">暂无可比报价</div>
+                  <svg v-if="m.spark.points.length>1" class="watch-spark" viewBox="0 0 240 62" role="img" :aria-label="m.label+'历史报价走势'"><polygon :points="m.spark.area" fill="currentColor" opacity=".10"/><polyline :points="m.spark.line" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle v-for="p in m.spark.points" :key="p.day" :cx="p.x" :cy="p.y" r="2" fill="currentColor"><title>{{p.day}} · {{marketPrice(m,p.value)}}</title></circle></svg>
+                  <div v-else class="watch-spark-empty">{{m.spark.points.length?'等待更多历史报价':'暂无历史报价'}}</div>
+                  <div class="watch-date" :class="{'watch-old':m.quote&&m.quote.day!==dashboardData.today}">{{quoteDateLabel(m)}}</div>
+                  <small class="watch-source">{{m.quote?.source||'未取得行情'}}<span v-if="m.quote?.quality==='usdt_usd_estimate'"> · USDT 参考价</span><span v-else-if="m.quote?.quality==='daily_reference'"> · 日度参考价</span></small>
+                </article>
+              </div>
+              <p v-else class="muted">行情看板数据尚未加载，点击更新行情后重试。</p>
+            </section>
+            <section class="dashboard-section" aria-label="资产与收益走势">
+              <div class="dashboard-heading"><div><h2>资产与收益走势</h2><small>人民币 · 已记录快照</small></div><div class="dashboard-range" aria-label="统计区间"><button v-for="n in [7,30,90]" :key="n" type="button" :class="{active:dashboardRange===n}" :aria-pressed="dashboardRange===n" @click="dashboardRange=n">{{n}}日</button></div></div>
+              <div class="dashboard-charts">
+                <article class="panel dashboard-chart-card">
+                  <div class="chart-heading"><div><h2>净资产趋势</h2><small>{{dashAssetChart.points.length}} 个记录日</small></div><div><small class="chart-kpi-label">当前净资产</small><strong>{{dashAmount(data.total)}}</strong></div></div>
+                  <template v-if="!hideAmounts&&dashAssetChart.points.length">
+                    <div class="chart-y"><span>{{dashAmount(dashAssetChart.max)}}</span><span>{{dashAmount((dashAssetChart.max+dashAssetChart.min)/2)}}</span><span>{{dashAmount(dashAssetChart.min)}}</span></div>
+                    <svg class="dashboard-plot asset-plot" viewBox="0 0 640 190" role="img" aria-label="实际资产快照趋势图">
+                      <defs><linearGradient id="home-asset-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="currentColor" stop-opacity=".30"/><stop offset="100%" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>
+                      <line v-for="y in [12,94,176]" :key="y" x1="12" x2="628" :y1="y" :y2="y" class="chart-gridline"/>
+                      <polygon v-if="dashAssetChart.area" :points="dashAssetChart.area" fill="url(#home-asset-fill)"/>
+                      <polyline v-if="dashAssetChart.points.length>1" :points="dashAssetChart.line" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                      <circle v-for="p in dashAssetChart.points" :key="p.day" :cx="p.x" :cy="p.y" r="3.2" fill="currentColor"><title>{{p.day}} · {{dashAmount(p.value)}} 元</title></circle>
+                    </svg>
+                    <div class="chart-x"><span>{{dashboardFrom.slice(5)}}</span><span>{{dashboardData.today.slice(5)}}</span></div>
+                  </template>
+                  <p v-else class="chart-empty">{{hideAmounts?'金额已隐藏':'暂无有效快照，等待每日记录'}}</p>
+                </article>
+                <article class="panel dashboard-chart-card">
+                  <div class="chart-heading"><div><h2>每日盈亏</h2><small>{{dashPnlChart.points.length}} 个有效收益日</small></div><div><small class="chart-kpi-label">今日盈亏</small><strong :class="pnlClass(data.daily)">{{dashAmount(data.daily)}}</strong></div></div>
+                  <template v-if="!hideAmounts&&dashPnlChart.points.length">
+                    <div class="chart-y"><span>{{dashAmount(dashPnlChart.max)}}</span><span>{{dashAmount((dashPnlChart.max+dashPnlChart.min)/2)}}</span><span>{{dashAmount(dashPnlChart.min)}}</span></div>
+                    <svg class="dashboard-plot pnl-plot" viewBox="0 0 640 190" role="img" aria-label="每日资产快照收益柱状图">
+                      <line v-for="y in [12,94,176]" :key="y" x1="12" x2="628" :y1="y" :y2="y" class="chart-gridline"/>
+                      <line x1="12" x2="628" :y1="dashPnlChart.zeroY" :y2="dashPnlChart.zeroY" class="chart-zero"/>
+                      <rect v-for="p in dashPnlChart.points" :key="p.day" :x="p.x-dashPnlChart.barWidth/2" :y="Math.min(p.y,dashPnlChart.zeroY)" :width="dashPnlChart.barWidth" :height="Math.max(1,Math.abs(p.y-dashPnlChart.zeroY))" rx="2" :class="p.value>0?'chart-bar-up':p.value<0?'chart-bar-down':'chart-bar-flat'"><title>{{p.day}} · {{dashAmount(p.value)}} 元</title></rect>
+                    </svg>
+                    <div class="chart-x"><span>{{dashboardFrom.slice(5)}}</span><span>{{dashboardData.today.slice(5)}}</span></div>
+                  </template>
+                  <p v-else class="chart-empty">{{hideAmounts?'金额已隐藏':'暂无可用每日收益记录'}}</p>
+                </article>
+              </div>
+              <p class="dashboard-caption">走势图仅使用实际报价及快照，缺失日期不生成数据。首页当前金额可能与最近一次 23:50 快照不同。</p>
+            </section>
+          </template>
           <section v-if="page==='资产总览'&&!hideAmounts&&overviewMix.length" class="panel overview-mix"><div class="panel-heading"><h2>资产构成</h2><span class="muted">按净资产 · 人民币折算</span></div><div class="mix-track" aria-hidden="true"><span v-for="x in overviewMix" :key="x.key" :style="{width:x.share+'%',background:x.color}" :title="x.label+' '+x.share.toFixed(1)+'%'"></span></div><div class="mix-legend"><span v-for="x in overviewMix" :key="x.key"><i :style="{background:x.color}"></i>{{x.label}} <b>{{x.share.toFixed(1)}}%</b></span></div></section>
           <template v-if="page==='账户汇总'">
             <section v-for="[account,items] in grouped" :key="account" class="panel">
@@ -636,18 +700,6 @@ onUnmounted(()=>clearInterval(timer));
         </details>
       </template>
 
-      <template v-else-if="page==='行情中心'">
-        <section class="panel"><div class="panel-heading"><h2>当前市场状态</h2><span class="muted">市场时间按各交易所当地时区展示</span></div>
-          <div class="market-clock-grid"><article v-for="x in marketClocks" :key="x.market" class="market-clock-card"><b>{{({CN:'A股',HK:'港股',US:'美股',CRYPTO:'数字货币',GOLD:'黄金',FUND:'场外基金',FX:'汇率'})[x.market]}}</b><strong :class="x.state==='regular'?'good':x.state==='weekend'?'muted':'market-state'">{{marketStateLabel(x.state)}}</strong><span>{{x.timezone}} · {{x.local_time}}</span><small>{{x.holiday_name||x.calendar_note}}</small></article></div>
-          <p class="footnote">2026 年三地日历、2027 年港股和美股日历已预置。2027 年 A 股待上交所正式公告后补充；其他年份可在「交易日历」维护。临时休市和个股停牌仍需核验。</p>
-        </section>
-        <section class="panel"><h2>行情接口测试</h2><form class="form-grid" @submit.prevent="probeQuotes"><label>市场<select v-model="probeForm.market"><option value="CN">A股</option><option value="HK">港股</option><option value="US">美股</option><option value="CRYPTO">数字货币</option><option value="GOLD">黄金</option><option value="FUND">场外基金</option></select></label><label>代码<input v-model="probeForm.symbol" required></label><label>币种<select v-model="probeForm.currency"><option>CNY</option><option>HKD</option><option>USD</option></select></label><div class="form-actions"><button>测试数据源</button></div></form>
-          <div v-for="x in probeResult" :key="x.provider" class="probe-row"><b>{{x.name||x.provider}}</b><span :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</span><span>{{x.ok?amount(x.quote.price)+' '+x.quote.currency:x.error}}</span><small>{{x.ms}} ms</small></div>
-        </section>
-        <section class="panel"><h2>各数据源报价对照</h2><p class="muted">同一证券可能有不同报价时间；请同时核对来源与实际报价时间，不要只看价格数值。</p><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>数据源</th><th>价格</th><th>币种</th><th>实际报价时间</th><th>获取时间</th><th>报价时段</th><th>当前市场</th><th>报价年龄</th><th>质量</th></tr></thead><tbody><tr v-for="x in sourceQuotes" :key="x.market+x.symbol+x.source_id"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source_name}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{sessionLabel(x.session)}}</td><td>{{x.market_clock?marketStateLabel(x.market_clock.state):'—'}}</td><td>{{x.age_minutes<60?x.age_minutes+' 分钟':Math.floor(x.age_minutes/60)+' 小时'}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
-        <section class="panel"><h2>已保存主报价</h2><div class="table-wrap"><table><thead><tr><th>市场</th><th>代码</th><th>价格</th><th>币种</th><th>数据源</th><th>实际报价时间</th><th>获取时间</th><th>报价时段</th><th>当前市场</th><th>报价年龄</th><th>质量</th></tr></thead><tbody><tr v-for="x in quotes" :key="x.market+x.symbol"><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{amount(x.price)}}</td><td>{{x.currency}}</td><td>{{sourceConfigs.find(s=>s.id===x.source)?.name||x.source}}</td><td>{{x.quoted_at}}</td><td>{{x.fetched_at}}</td><td>{{sessionLabel(x.session)}}</td><td>{{x.market_clock?marketStateLabel(x.market_clock.state):'—'}}</td><td>{{x.age_minutes<60?x.age_minutes+' 分钟':Math.floor(x.age_minutes/60)+' 小时'}}</td><td>{{x.quality}}</td></tr></tbody></table></div></section>
-      </template>
-
       <template v-else-if="page==='数据源管理'">
         <section class="panel"><div class="panel-heading"><h2>行情数据源配置</h2><button @click="loadPage" :disabled="loading">刷新配置</button></div>
           <p class="muted">默认接口地址沿用当前版本。可调整 HTTPS 接口地址、启用状态和优先级。优先级数字越小越优先；修改后只影响后续行情采集，不会覆盖已有历史报价。Alpaca 密钥仍由服务器环境变量保管，不在网页展示，且只允许官方域名。接口模板支持 {symbol}、{sina_symbol}、{yahoo_symbol}、{secid}、{market}、{currency} 变量；适配器类型固定，不能仅靠改 URL 变成任意数据格式。</p>
@@ -667,27 +719,6 @@ onUnmounted(()=>clearInterval(timer));
           </div>
         </section>
         <section class="panel"><h2>数据源使用说明</h2><ul class="source-notes"><li>每个市场分别配置数据源，A股、港股、美股和汇率互不混用。</li><li>采集时会保存每个成功数据源的独立报价；优先使用报价时间更新的数据；多个来源报价时间相差不超过15分钟时，按优先级选择（数字越小越优先）。所有成功来源的报价都会单独保存。</li><li>测试接口只验证样例证券，不会写入正式持仓价格。</li><li>如果某个数据源没有返回有效报价，会记录失败原因，不会把失败当作零价格。</li></ul></section>
-      </template>
-
-      <template v-else-if="page==='交易日历'">
-        <section class="panel"><h2>添加 / 更新交易日历</h2><p class="muted">用于修正常规交易时段判断。2026 年已预置上交所、港交所及 NYSE 公布的节假日/提前收市安排；2027 年已预置港交所和 NYSE 公布的安排。上交所 2027 年日历尚未确认，需待官方公告后补充。请以对应交易所最新公告为准。</p>
-          <form class="form-grid" @submit.prevent="saveMarketHoliday">
-            <label>市场<select v-model="marketHolidayForm.market" @change="marketHolidayForm.kind='closed'"><option value="CN">A股（上交所日历）</option><option value="HK">港股（港交所日历）</option><option value="US">美股（NYSE日历）</option></select></label>
-            <label>日期<input v-model="marketHolidayForm.day" type="date" required></label>
-            <label>名称<input v-model.trim="marketHolidayForm.name" maxlength="80" required placeholder="例如 春节 / Thanksgiving"></label>
-            <label>类型<select v-model="marketHolidayForm.kind"><option value="closed">全天休市</option><option value="early_close" :disabled="marketHolidayForm.market!=='US'">提前收市（美股）</option></select></label>
-            <label v-if="marketHolidayForm.kind==='early_close'">提前收市时间（当地时间）<input v-model="marketHolidayForm.close_time" type="time" required></label>
-            <label class="wide">公告来源 URL<input v-model.trim="marketHolidayForm.source_url" type="url" maxlength="500" placeholder="交易所官方公告地址"></label>
-            <div class="form-actions"><button>保存交易日历</button></div>
-          </form>
-        </section>
-        <section class="panel"><div class="panel-heading"><h2>已维护的交易日历</h2><span class="muted">{{marketHolidays.length}} 条</span></div><div class="table-wrap"><table><thead><tr><th>市场</th><th>日期</th><th>名称</th><th>类型</th><th>收市时间</th><th>来源</th><th>操作</th></tr></thead><tbody>
-          <tr v-for="x in marketHolidays" :key="x.market+x.day"><td>{{({CN:'A股',HK:'港股',US:'美股'})[x.market]}}</td><td>{{x.day}}</td><td>{{x.name}}</td><td>{{x.kind==='closed'?'全天休市':'提前收市'}}</td><td>{{x.close_minute?String(Math.floor(x.close_minute/60)).padStart(2,'0')+':'+String(x.close_minute%60).padStart(2,'0'):'—'}}</td><td class="url-cell">{{x.source_url||'手动添加'}}</td><td><button class="small danger" @click="deleteMarketHoliday(x)">删除</button></td></tr>
-        </tbody></table></div></section>
-      </template>
-
-<template v-else-if="page==='行情日志'">
-        <section class="panel"><h2>最近采集记录</h2><div class="table-wrap"><table><thead><tr><th>时间</th><th>市场</th><th>代码</th><th>接口</th><th>结果</th><th>详情</th></tr></thead><tbody><tr v-for="x in logs" :key="x.id"><td>{{x.created_at}}</td><td>{{x.market}}</td><td>{{x.symbol}}</td><td>{{x.source}}</td><td :class="x.ok?'good':'bad'">{{x.ok?'成功':'失败'}}</td><td>{{x.detail}}</td></tr></tbody></table></div></section>
       </template>
 
       <template v-else-if="page==='系统设置'">

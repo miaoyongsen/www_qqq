@@ -30,12 +30,12 @@ test('performance page displays overview and separately recorded returns', () =>
   assert.match(app, /page\.value==='收益分析'[\s\S]*?api\('overview'\)[\s\S]*?api\('performance'\)/);
 });
 
-test('navigation exposes only six main menus and consolidated page locations', () => {
+test('navigation exposes only five main menus and consolidated page locations', () => {
   const menu = app.match(/const menus = \[([\s\S]*?)\n\];/);
   const actual = [...menu[1].matchAll(/name:'([^']+)',pages:\[([^\]]+)\]/g)].map(([,name,list])=>[name,[...list.matchAll(/'([^']+)'/g)].map(([,page])=>page)]);
   assert.deepEqual(actual, [
     ['资产总览',['资产总览']], ['资产管理',['资产管理']], ['资金变动',['资金变动']],
-    ['收益分析',['收益分析']], ['行情管理',['行情中心','交易日历','行情日志']],
+    ['收益分析',['收益分析']],
     ['系统设置',['系统设置','数据源管理','分红记录']]
   ]);
 });
@@ -45,4 +45,13 @@ test('unified returns page retains snapshot actions and monthly event fields', (
   const view=app.slice(start,end);
   for(const field of ['每日收益与资产快照','returnsCalendar','x.snapshot','x.daily_pnl','x.snapshot_detail','x.realized','x.dividends','x.flows','makeSnapshot','deleteSnapshot(x.day)','calendarMonth','snapshotPoints','returnsData'])assert.ok(view.includes(field),field);
   for(const page of ['收益日历','收益率分析','资产快照','资产配置分析','分红计划'])assert.ok(!app.includes("page==='"+page+"'"),page+' must not have a standalone render branch');
+});
+
+test('home displays market quotes and two real portfolio charts without market management pages', () => {
+  const start=app.indexOf('<template v-if="page===\'资产总览\'||page===\'账户汇总\'">');
+  const end=app.indexOf('<template v-else-if="page===\'资产管理\'">',start);
+  const view=app.slice(start,end);
+  for(const field of ['dashboardMarkets','monthlyPnl','dashAssetChart','dashPnlChart','dashboardRange','quoteDateLabel','marketPrice'])assert.ok(view.includes(field),field);
+  for(const page of ['行情中心','交易日历','行情日志'])assert.ok(!app.includes("page==='"+page+"'"),page+' must not have a standalone page');
+  assert.ok(app.includes("api('dashboard')"));
 });

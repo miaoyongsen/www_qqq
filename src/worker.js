@@ -5,6 +5,7 @@ import {modifiedDietz,xirr} from './returns.js';
 import {buildReturnsCalendar} from './returns-calendar.js';
 import {marketClock,quoteSession} from './market-calendar.js';
 import {calculateDeposit} from './deposit.js';
+import {buildRefreshWork,selectRefreshBatch,buildDashboard,dayOffset} from './dashboard.js';
 const json=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}});
 const day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
 const rows=async(db,sql,...args)=>(await db.prepare(sql).bind(...args).all()).results;
@@ -85,8 +86,24 @@ async function inventory(env){
  const complete=details.every(x=>x.amount!==null);
  return {details,complete,total:complete?money(total(details.map(x=>decimal(x.amount)))):null};
 }
-async function update(env,all=false){const a=await rows(env.DB,'SELECT DISTINCT market,symbol,currency FROM assets');const work=a.filter(x=>markets[x.market]);for(const c of new Set(a.map(x=>x.currency).filter(x=>x!=='CNY')))work.push({market:'FX',symbol:c,currency:'CNY'});
-const cursor=await env.DB.prepare("SELECT value FROM settings WHERE key='refresh_cursor'").first();const start=Number(cursor?.value||0)%Math.max(work.length,1);const batch=all?work:[...work.slice(start),...work.slice(0,start)].slice(0,6);const results=[];for(let i=0;i<batch.length;i+=4){results.push(...await Promise.all(batch.slice(i,i+4).map(async item=>{try{return {...item,ok:await refresh(item,env)}}catch(e){return {...item,ok:false,error:String(e.message)}}})))}if(!all)await env.DB.prepare("INSERT INTO settings VALUES('refresh_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String((start+batch.length)%Math.max(work.length,1))).run();return results}
+async function update(env,all=false,preferWatch=false){
+ const assets=await rows(env.DB,'SELECT DISTINCT market,symbol,currency FROM assets ORDER BY market,symbol,currency');
+ const work=buildRefreshWork(assets),cursorKey=preferWatch?'dashboard_refresh_cursor':'refresh_cursor';
+ const cursor=all?null:await env.DB.prepare('SELECT value FROM settings WHERE key=?').bind(cursorKey).first();
+ const {batch,next}=selectRefreshBatch(work,cursor?.value||0,all,preferWatch),results=[];
+ for(let i=0;i<batch.length;i+=4)results.push(...await Promise.all(batch.slice(i,i+4).map(async item=>{try{return {...item,ok:await refresh(item,env)}}catch(e){return {...item,ok:false,error:String(e.message)}}})));
+ if(!all)await env.DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(cursorKey,String(next)).run();
+ return results;
+}
+async function dashboard(env){
+ const now=new Date().toISOString(),today=new Date(Date.parse(now)+28800000).toISOString().slice(0,10),from=dayOffset(today,-89);
+ const [snapshots,quotes,history]=await Promise.all([
+   rows(env.DB,'SELECT day,total,daily_pnl,details FROM snapshots WHERE day>=? AND day<=? ORDER BY day',from,today),
+   rows(env.DB,"SELECT * FROM quotes WHERE (market='FX' AND symbol='USD') OR (market='US' AND symbol IN ('QQQM','QQQM.US')) OR (market='CRYPTO' AND symbol='BTC') OR (market='GOLD' AND symbol='AU9999')"),
+   rows(env.DB,'SELECT * FROM dashboard_quote_history WHERE day>=? AND day<=? ORDER BY day',from,today)
+ ]);
+ return buildDashboard(snapshots,quotes,history,today,now);
+}
 async function snapshot(env,d=day(),mode='manual',results=[]){
  if(day()!==d)return {ok:false,error:'已跨日，拒绝将次日行情写入前一天'};
  const v=await inventory(env);if(!v.complete||v.details.some(x=>x.quote_stale||x.fx_stale))return {ok:false,error:'行情或汇率缺失或过期，未生成快照'};
@@ -97,7 +114,7 @@ async function snapshot(env,d=day(),mode='manual',results=[]){
  const flows=(await rows(env.DB,'SELECT amount FROM flows WHERE day=?',d)).map(x=>x.amount);
  const net=money(flows.reduce((s,x)=>s.plus(decimal(x)),decimal('0')));
  const daily=prev?money(pnl(v.total,prev.total,flows)):null;
- const failures=results.filter(x=>!x.ok).map(x=>x.market+' '+x.symbol+': '+x.error);
+ const failures=results.filter(x=>!x.ok&&x.required!==false).map(x=>x.market+' '+x.symbol+': '+x.error);
  const note=failures.length?'部分刷新失败，使用仍在有效期内的已存报价：'+failures.join('；'):'';
  if(day()!==d)return {ok:false,error:'已跨日，未生成快照'};
  await env.DB.prepare("INSERT INTO snapshots(day,total,details,created_at,daily_pnl,external_flow,capture_mode,refresh_note) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM deleted_snapshots WHERE day=?) ON CONFLICT(day) DO UPDATE SET total=excluded.total,details=excluded.details,created_at=excluded.created_at,daily_pnl=excluded.daily_pnl,external_flow=excluded.external_flow,capture_mode=excluded.capture_mode,refresh_note=excluded.refresh_note WHERE snapshots.capture_mode='manual' AND excluded.capture_mode='scheduled'").bind(d,v.total,JSON.stringify(v.details),new Date().toISOString(),daily,net,mode,note,d).run();
@@ -146,6 +163,7 @@ if(p==='/api/internal/daily-capture'&&m==='POST'){if(!env.DAILY_CAPTURE_TOKEN||e
 if(!await authenticated(req,env))return json({error:'未认证'},401);
 if(p==='/api/session'&&m==='GET')return json({ok:true});
 if(p==='/api/overview'&&m==='GET')return json(await overview(env));
+if(p==='/api/dashboard'&&m==='GET')return json(await dashboard(env));
 if(p==='/api/allocation'&&m==='GET'){
  const v=await inventory(env),groups={market:new Map(),currency:new Map(),sector:new Map(),type:new Map()};
  const labels={CN:'A股',HK:'港股',US:'美股',CRYPTO:'数字货币',GOLD:'黄金',FUND:'场外基金',DEPOSIT:'银行存款',CASH:'现金',MANUAL:'手动估值'};
@@ -232,7 +250,7 @@ if(p==='/api/market-holidays'&&m==='POST'){
 }
 if(p.startsWith('/api/market-holidays/')&&m==='DELETE'){const parts=p.split('/'),market=parts[parts.length-2],date=parts[parts.length-1];if(!['CN','HK','US'].includes(market)||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('交易日历参数无效');await env.DB.prepare('DELETE FROM market_holidays WHERE market=? AND day=?').bind(market,date).run();return json({ok:true})}
 if(p==='/api/source-quotes'&&m==='GET'){const list=await rows(env.DB,'SELECT * FROM source_quotes ORDER BY market,symbol,source_id'),holidays=await rows(env.DB,'SELECT market,day,name,kind,close_minute FROM market_holidays');return json(list.map(x=>({...x,session:quoteSession(x.market,x.quoted_at,holidays),market_clock:['CN','HK','US','CRYPTO','GOLD','FUND'].includes(x.market)?marketClock(x.market,Date.now(),holidays):null,age_minutes:Math.max(0,Math.floor((Date.now()-Date.parse(x.quoted_at))/60000))})));}
-if(p==='/api/refresh'&&m==='POST')return json(await update(env));
+if(p==='/api/refresh'&&m==='POST')return json(await update(env,false,u.searchParams.get('dashboard')==='1'));
 if(p==='/api/probe'&&m==='POST'){const x=await req.json();const a=asset({...x,name:'probe',quantity:'1',cost:'0'});return json(await probe(a,env))}
 if(p==='/api/quotes'&&m==='GET'){const list=await rows(env.DB,'SELECT * FROM quotes ORDER BY market,symbol'),holidays=await rows(env.DB,'SELECT market,day,name,kind,close_minute FROM market_holidays');return json(list.map(x=>({...x,session:quoteSession(x.market,x.quoted_at,holidays),market_clock:['CN','HK','US','CRYPTO','GOLD','FUND'].includes(x.market)?marketClock(x.market,Date.now(),holidays):null,age_minutes:Math.max(0,Math.floor((Date.now()-Date.parse(x.quoted_at))/60000))})));}
 if(p==='/api/logs'&&m==='GET')return json(await rows(env.DB,'SELECT * FROM market_logs ORDER BY id DESC LIMIT 100'));
@@ -406,5 +424,5 @@ if(p.startsWith('/api/flows/')&&m==='DELETE'){
 }
 if(p==='/api/settings'&&m==='GET'){const y=u.searchParams.get('year')||day().slice(0,4);const configured=await rows(env.DB,"SELECT key,value FROM settings WHERE key LIKE 'year_start:%' ORDER BY key DESC");return json({...await annualBaseline(env,y),configured:configured.map(x=>({year:x.key.slice(11),year_start:x.value}))})}
 if(p==='/api/settings'&&m==='POST'){const x=await req.json(),y=String(x.year||day().slice(0,4));await annualBaseline(env,y);const key='year_start:'+y,raw=String(x.year_start??'').trim();if(!raw)await env.DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();else {const value=decimal(raw);await env.DB.prepare("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key,value.toFixed()).run()}return json({ok:true,...await annualBaseline(env,y)})}
-if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','snapshots','flows','trades','dividends','cash_transfers','dividend_events','fund_changes','margin_accounts','margin_transactions','market_holidays','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
+if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','dashboard_quote_history','snapshots','flows','trades','dividends','cash_transfers','dividend_events','fund_changes','margin_accounts','margin_transactions','market_holidays','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
 return json({error:'不存在'},404)}catch(e){return json({error:String(e.message).slice(0,250)},400)}},async scheduled(event,env,ctx){ctx.waitUntil((async()=>{if(event.cron==='50 15 * * *'){const r=await dailyCapture(env);if(!r.ok)console.error('daily capture:',r.error)}else await update(env);await env.DB.prepare('DELETE FROM market_logs WHERE id NOT IN (SELECT id FROM market_logs ORDER BY id DESC LIMIT 2000)').run()})())}};
