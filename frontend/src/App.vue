@@ -46,9 +46,13 @@ const marketHolidays = ref([]);
 const marketHolidayForm = ref({market:'CN',day:'',name:'',kind:'closed',close_time:'13:00',source_url:''});
 const sourceTestResults = ref({});
 const allocation = ref(null);
+const allocationOpen = ref(false);
+const allocationLoading = ref(false);
 const returnsData = ref(null);
 const returnsCalendar = ref([]);
-const calendarMonth = ref(new Date().toISOString().slice(0,7));
+const calendarMonth = ref(new Date(Date.now()+28800000).toISOString().slice(0,7));
+const calendarLoading = ref(false);
+const snapshotBusy = ref(false);
 const returnsPeriod = ref('ytd');
 const transferForm = ref({from_asset_id:'',to_asset_id:'',day:new Date().toISOString().slice(0,10),amount:'',fee:'0',note:''});
 const tradeForm = ref({asset_id:'',day:new Date().toISOString().slice(0,10),side:'BUY',quantity:'',price:'',fee:'0',note:''});
@@ -65,20 +69,16 @@ const menus = [
  {name:'资产总览',pages:['资产总览']},
  {name:'资产管理',pages:['资产管理']},
  {name:'资金变动',pages:['资金变动']},
- {name:'分红管理',pages:['分红记录','分红计划']},
- {name:'收益分析',pages:['收益分析','收益日历','收益率分析']},
- {name:'资产分析',pages:['资产配置分析','资产快照']},
- {name:'行情管理',pages:['行情中心','数据源管理','交易日历','行情日志']},
- {name:'系统设置',pages:['系统设置']}
+ {name:'收益分析',pages:['收益分析']},
+ {name:'行情管理',pages:['行情中心','交易日历','行情日志']},
+ {name:'系统设置',pages:['系统设置','数据源管理','分红记录']}
 ];
 const activeMenu=computed(()=>menus.find(item=>item.pages.includes(page.value))||menus[0]);
 const navIcons={
  '资产总览':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  '资产管理':'M3 7h18v13H3z M3 11h18 M8 7V4h8v3 M16 15h2',
  '资金变动':'M4 7h15m-4-4 4 4-4 4 M20 17H5m4-4-4 4 4 4',
- '分红管理':'M4 10h16v11H4z M3 6h18v4H3z M12 6v15 M12 6c-7 0-7-5-3-4 2 0 3 4 3 4 M12 6c7 0 7-5 3-4-2 0-3 4-3 4',
  '收益分析':'M3 3v18h18 M6 15l5-5 4 3 6-7',
- '资产分析':'M11 3a9 9 0 1 0 10 10H11z M14 2v8h8a9 9 0 0 0-8-8z',
  '行情管理':'M5 3v18 M3 8h4v8H3z M12 3v18 M10 5h4v7h-4z M19 3v18 M17 12h4v6h-4z',
  '系统设置':'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2'
 };
@@ -145,22 +145,25 @@ async function loadPage(){
   loading.value=true; message.value='';
   try {
     if(page.value==='资产总览'||page.value==='账户汇总') data.value=await api('overview');
-    else if(page.value==='资产管理') { const [a,b]=await Promise.all([api('overview'),api('accounts')]);data.value=a;assets.value=a.details;accounts.value=b; }
+    else if(page.value==='资产管理') { const [a,b]=await Promise.all([api('overview'),api('accounts')]);data.value=a;assets.value=a.details;accounts.value=b; if(allocationOpen.value)await loadAllocationDetails(); }
     else if(page.value==='账户管理') { assets.value=await api('assets'); accounts.value=await api('accounts'); }
     else if(page.value==='资金变动') await loadFundChangeData();
-    else if(page.value==='资产快照') snapshots.value=await api('snapshots');
     else if(page.value==='行情中心') { quotes.value=await api('quotes'); sourceQuotes.value=await api('source-quotes'); sourceConfigs.value=await api('source-configs'); marketClocks.value=await api('market-clock').then(x=>x.markets); }
     else if(page.value==='数据源管理') sourceConfigs.value=await api('source-configs');
     else if(page.value==='交易日历') marketHolidays.value=await api('market-holidays');
     else if(page.value==='行情日志') { logs.value=await api('logs'); sourceConfigs.value=await api('source-configs'); }
     else if(page.value==='交易记录') { assets.value=await api('assets'); trades.value=await api('trades'); if(!tradeForm.value.asset_id&&assets.value.length)tradeForm.value.asset_id=assets.value[0].id; }
-    else if(page.value==='分红记录') { assets.value=await api('assets'); dividends.value=await api('dividends'); if(!dividendForm.value.asset_id&&assets.value.length)dividendForm.value.asset_id=assets.value[0].id; }
-    else if(page.value==='分红计划') { assets.value=await api('assets'); dividendEvents.value=await api('dividend-events'); if(!dividendEventForm.value.asset_id&&assets.value.length)dividendEventForm.value.asset_id=assets.value.find(a=>['CN','HK','US'].includes(a.market))?.id||''; }
+    else if(page.value==='分红记录') { const [a,d,e]=await Promise.all([api('assets'),api('dividends'),api('dividend-events')]);assets.value=a;dividends.value=d;dividendEvents.value=e;const securities=a.filter(x=>['CN','HK','US'].includes(x.market));if(!securities.some(x=>x.id===dividendForm.value.asset_id))dividendForm.value.asset_id=securities[0]?.id||'';if(!securities.some(x=>x.id===dividendEventForm.value.asset_id))dividendEventForm.value.asset_id=securities[0]?.id||''; }
     else if(page.value==='现金划转') { assets.value=await api('assets'); transfers.value=await api('cash-transfers'); }
-    else if(page.value==='收益分析') { performance.value=null;performanceOverview.value=null;const [summary,history]=await Promise.all([api('overview'),api('performance')]);performanceOverview.value=summary;performance.value=history; }
-    else if(page.value==='收益日历') returnsCalendar.value=(await api('returns-calendar?month='+calendarMonth.value)).days;
-    else if(page.value==='收益率分析') returnsData.value=await api('returns?period='+returnsPeriod.value);
-    else if(page.value==='资产配置分析') allocation.value=await api('allocation');
+    else if(page.value==='收益分析') {
+      performance.value=null;performanceOverview.value=null;returnsData.value=null;snapshots.value=[];returnsCalendar.value=[];
+      await Promise.all([
+        api('overview').then(x=>performanceOverview.value=x),
+        api('performance').then(x=>performance.value=x),
+        api('snapshots').then(x=>snapshots.value=x),
+        changeCalendarMonth(),changeReturnsPeriod()
+      ]);
+    }
     else if(page.value==='系统设置') await loadAnnualSettings();
   } catch(e){setMessage(errorText(e));}
   finally {loading.value=false;}
@@ -188,6 +191,7 @@ async function deleteFundChange(x){
  catch(e){setMessage(errorText(e));}
 }
 async function go(name){
+  if(name!==page.value)allocationOpen.value=false;
   page.value=name; closeAssetEditor(); await loadPage();
 }
 function onAssetMarketChange(){
@@ -276,14 +280,22 @@ async function saveFlow(){
   try {await api('flows','POST',flowForm.value);await loadFundChangeData();flowForm.value={day:new Date().toISOString().slice(0,10),amount:'',note:''};setMessage('资金变动已记录');}
   catch(e){setMessage(errorText(e));}
 }
+async function refreshSnapshotViews(){
+  await Promise.all([api('snapshots').then(x=>snapshots.value=x),changeCalendarMonth(),api('overview').then(x=>performanceOverview.value=x),changeReturnsPeriod()]);
+}
 async function makeSnapshot(){
-  try {const result=await api('snapshots','POST');snapshots.value=await api('snapshots');setMessage(result.ok?'快照已生成':result.error);}
+  if(snapshotBusy.value)return;
+  snapshotBusy.value=true;
+  try {const result=await api('snapshots','POST');if(result.ok){calendarMonth.value=new Date(Date.now()+28800000).toISOString().slice(0,7);await refreshSnapshotViews();}setMessage(result.ok?'快照已生成':result.error);}
   catch(e){setMessage(errorText(e));}
+  finally{snapshotBusy.value=false;}
 }
 async function deleteSnapshot(day){
-  if(!confirm('确定删除 '+day+' 的快照？')) return;
-  try {await api('snapshots/'+day,'DELETE');snapshots.value=await api('snapshots');}
+  if(snapshotBusy.value||!confirm('确定删除 '+day+' 的快照？')) return;
+  snapshotBusy.value=true;
+  try {await api('snapshots/'+day,'DELETE');await refreshSnapshotViews();setMessage('快照已删除');}
   catch(e){setMessage(errorText(e));}
+  finally{snapshotBusy.value=false;}
 }
 async function refreshQuotes(){
   if(loading.value)return;
@@ -292,10 +304,35 @@ async function refreshQuotes(){
   catch(e){setMessage(errorText(e));}
   finally{loading.value=false;}
 }
-async function changeCalendarMonth(){try{returnsCalendar.value=(await api('returns-calendar?month='+calendarMonth.value)).days;}catch(e){setMessage(errorText(e));}}
+let calendarRequest=0,returnRequest=0;
+async function changeCalendarMonth(){
+  const month=calendarMonth.value,id=++calendarRequest;
+  returnsCalendar.value=[];
+  if(!month){calendarLoading.value=false;return;}
+  calendarLoading.value=true;
+  try {const result=await api('returns-calendar?month='+encodeURIComponent(month));if(id===calendarRequest)returnsCalendar.value=[...result.days].reverse();}
+  catch(e){if(id===calendarRequest)setMessage(errorText(e));}
+  finally{if(id===calendarRequest)calendarLoading.value=false;}
+}
 async function changeReturnsPeriod(){
-  try {returnsData.value=await api('returns?period='+returnsPeriod.value);}
+  const id=++returnRequest;returnsData.value=null;
+  try {const result=await api('returns?period='+returnsPeriod.value);if(id===returnRequest)returnsData.value=result;}
+  catch(e){if(id===returnRequest)setMessage(errorText(e));}
+}
+async function loadAllocationDetails(){
+  if(allocationLoading.value)return;
+  allocationLoading.value=true;
+  try {allocation.value=await api('allocation');}
   catch(e){setMessage(errorText(e));}
+  finally{allocationLoading.value=false;}
+}
+function onAllocationToggle(event){
+  allocationOpen.value=event.target.open;
+  if(allocationOpen.value)loadAllocationDetails();
+}
+function beijingTime(value){
+  const timestamp=Date.parse(value);
+  return Number.isFinite(timestamp)?new Date(timestamp+28800000).toISOString().slice(0,19).replace('T',' '):'—';
 }
 const allocationShare=(items,item)=>{if(items.some(x=>!x.complete))return 0;const total=items.reduce((s,x)=>s+(Number(x.value_cny)||0),0);return total>0?Math.max(0,Math.min(100,(Number(item.value_cny)||0)/total*100)):0};
 async function saveMarketHoliday(){
@@ -433,9 +470,9 @@ onUnmounted(()=>clearInterval(timer));
             </tbody></table></div>
           </div>
         </section>
-      </template>
-
-      <template v-else-if="page==='资产配置分析'">
+        <details class="panel consolidated-details" @toggle="onAllocationToggle">
+          <summary>资产配置明细</summary>
+          <p v-if="allocationLoading" class="muted">正在加载配置…</p>
         <template v-if="allocation">
           <p v-if="[...allocation.market,...allocation.currency,...allocation.sector].some(x=>!x.complete)" class="notice">部分行情或汇率已过期/缺失，相关分类金额和占比暂不完整，请先更新行情。</p>
           <section class="panel"><h2>按市场分布</h2><div v-for="x in allocation.market" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.market,x)+'%'}"></div></div><small>{{allocationShare(allocation.market,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
@@ -443,6 +480,7 @@ onUnmounted(()=>clearInterval(timer));
           <section class="panel"><h2>按资产类别分布</h2><div v-for="x in allocation.type" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.type,x)+'%'}"></div></div><small>{{allocationShare(allocation.type,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
           <section class="panel"><h2>按行业分布</h2><p class="muted">行业分类在资产管理中维护；未填写的资产归入「未分类」。</p><div v-for="x in allocation.sector" :key="x.name" class="allocation-row"><div class="allocation-label"><b>{{x.name}}</b><span>{{x.complete?amount(x.value_cny)+' CNY':'估值不完整'}}</span></div><div class="allocation-track"><div class="allocation-fill" :style="{width:allocationShare(allocation.sector,x)+'%'}"></div></div><small>{{allocationShare(allocation.sector,x).toFixed(1)}}% · {{x.count}} 项</small></div></section>
         </template>
+        </details>
       </template>
 
       <template v-else-if="page==='收益分析'">
@@ -456,6 +494,36 @@ onUnmounted(()=>clearInterval(timer));
           <div class="table-wrap"><table><thead><tr><th>年初资产（人民币）</th><th>基准来源</th><th>行情状态</th></tr></thead><tbody><tr><td>{{amount(performanceOverview.annual_baseline.effective)}}</td><td>{{({custom:'自定义',snapshot:'1月1日快照',missing:'缺少基准'})[performanceOverview.annual_baseline.source]}}</td><td>{{performanceOverview.complete?'估值完整':'估值不完整'}}</td></tr></tbody></table></div>
           <p class="muted">年度盈亏按当前净资产减去年初基准和已登记净外部资金流计算；分红、已实现交易收益不再重复相加。</p>
         </section>
+        <section class="panel">
+          <div class="panel-heading"><h2>每日收益与资产快照</h2><div class="account-actions"><label>月份<input v-model="calendarMonth" type="month" @change="changeCalendarMonth"></label><button @click="makeSnapshot" :disabled="snapshotBusy||loading">{{snapshotBusy?'处理中…':'生成今日快照'}}</button></div></div>
+          <p class="muted">北京时间每天 23:50 自动更新行情并记录资产及收益，周末同样记录；按所选月份展示，缺失日期不补造。</p>
+          <p v-if="calendarLoading" class="muted">正在加载…</p>
+          <div v-else-if="returnsCalendar.length" class="table-wrap"><table><thead><tr><th>日期</th><th>净资产（人民币）</th><th>每日收益（人民币）</th><th>外部资金流（人民币）</th><th>已实现盈亏</th><th>分红到账</th><th>快照记录</th><th>操作</th></tr></thead><tbody>
+            <tr v-for="x in returnsCalendar" :key="x.day">
+              <td>{{x.day}}</td><td>{{amount(x.snapshot)}}</td><td :class="pnlClass(x.daily_pnl)">{{amount(x.daily_pnl)}}</td>
+              <td><div v-if="x.snapshot_detail">快照净入金：{{amount(x.snapshot_detail.external_flow)}}</div><div v-for="(f,i) in x.flows" :key="i">{{amount(f.amount)}} · {{f.note}}</div><span v-if="!x.snapshot_detail&&!x.flows.length">—</span></td>
+              <td><div v-for="(t,i) in x.realized" :key="i">{{t.name}}：{{amount(t.realized_pnl)}} {{t.currency}}</div><span v-if="!x.realized.length">—</span></td>
+              <td><div v-for="(d,i) in x.dividends" :key="i">{{d.name}}：{{amount(d.net_amount)}} {{d.currency}}</div><span v-if="!x.dividends.length">—</span></td>
+              <td><template v-if="x.snapshot_detail"><b>{{x.snapshot_detail.capture_mode==='scheduled'?'自动':'手动'}}</b><small class="subline">{{beijingTime(x.snapshot_detail.created_at)}}</small><small v-if="x.snapshot_detail.refresh_note" class="subline" :title="x.snapshot_detail.refresh_note">{{x.snapshot_detail.refresh_note}}</small></template><span v-else>—</span></td>
+              <td><button v-if="x.snapshot!=null" class="small danger" :disabled="snapshotBusy||loading" @click="deleteSnapshot(x.day)">删除快照</button><span v-else>—</span></td>
+            </tr>
+          </tbody></table></div>
+          <p v-else class="muted">本月暂无已登记收益事件或资产快照。</p>
+        </section>
+        <section class="panel"><h2>资产变化趋势（人民币）</h2><p class="muted">仅展示已成功生成的历史快照；不插值、不补造缺失日期。</p><svg v-if="!hideAmounts&&snapshotPoints" class="trend-chart" viewBox="0 0 800 220" role="img" aria-label="资产历史变化折线图"><line x1="40" y1="180" x2="760" y2="180" stroke="#dbe3ec"/><polyline :points="snapshotPoints" fill="none" stroke="#376b91" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><p v-else class="muted">{{hideAmounts?'金额已隐藏':'至少需要两条有效快照才能绘制趋势。'}}</p></section>
+        <details class="panel consolidated-details">
+          <summary>组合收益率</summary>
+        <section class="panel"><div class="panel-heading"><span>统计周期</span><select v-model="returnsPeriod" @change="changeReturnsPeriod"><option value="ytd">今年以来</option><option value="1y">近一年</option><option value="all">全部历史</option></select></div>
+          <template v-if="returnsData?.available">
+            <div class="summary-grid return-grid"><article class="summary-card"><span>Modified Dietz 收益率</span><strong>{{returnsData.modified_dietz_pct===null?'—':returnsData.modified_dietz_pct+'%'}}</strong><small>资金流加权估算，非严格日频 TWRR</small></article><article class="summary-card"><span>XIRR 资金加权年化收益率</span><strong>{{returnsData.xirr_pct===null?'—':returnsData.xirr_pct+'%'}}</strong><small>根据外部现金流日期估算年化回报</small></article><article class="summary-card"><span>区间净外部资金流</span><strong>{{amount(returnsData.external_flows)}}</strong><small>{{returnsData.flow_count}} 笔外部流水</small></article></div>
+            <div class="table-wrap"><table><tbody><tr><th>起始估值日</th><td>{{returnsData.start_day}}</td><th>结束估值日</th><td>{{returnsData.end_day}}</td></tr><tr><th>期初资产</th><td>{{amount(returnsData.beginning_value)}}</td><th>期末资产</th><td>{{amount(returnsData.ending_value)}}</td></tr></tbody></table></div>
+            <p class="footnote">{{returnsData.note}}</p>
+          </template>
+          <p v-else class="muted">{{returnsData?.reason||'正在计算收益率…'}}</p>
+        </section>
+        </details>
+        <details class="panel consolidated-details">
+          <summary>历史交易及分红收益</summary>
         <template v-if="performance">
           <section class="panel">
             <div class="panel-heading"><h2>已实现交易盈亏</h2><span class="muted">全部历史 · 原币种</span></div>
@@ -474,26 +542,7 @@ onUnmounted(()=>clearInterval(timer));
           </section>
         </template>
         <p v-else-if="!loading&&!message" class="muted">暂无可用收益数据。</p>
-      </template>
-
-      <template v-else-if="page==='收益日历'">
-        <section class="panel"><div class="panel-heading"><h2>收益事件日历</h2><label>月份<input v-model="calendarMonth" type="month" @change="changeCalendarMonth"></label></div>
-          <p class="muted">按实际登记日期展示已到账分红、卖出已实现盈亏、外部资金流水和当日资产快照。没有登记的事件不会推算或补造。</p>
-          <div v-if="returnsCalendar.length" class="table-wrap"><table><thead><tr><th>日期</th><th>分红到账</th><th>已实现盈亏</th><th>外部资金流</th><th>资产快照</th><th>每日收益（人民币）</th></tr></thead><tbody>
-            <tr v-for="x in returnsCalendar" :key="x.day"><td>{{x.day}}</td><td><div v-for="d in x.dividends" :key="d.name+d.currency">{{d.name}}：{{amount(d.net_amount)}} {{d.currency}}</div><span v-if="!x.dividends.length">—</span></td><td><div v-for="t in x.realized" :key="t.name+t.currency">{{t.name}}：{{amount(t.realized_pnl)}} {{t.currency}}</div><span v-if="!x.realized.length">—</span></td><td><div v-for="f in x.flows" :key="f.note+f.amount">{{amount(f.amount)}} CNY · {{f.note}}</div><span v-if="!x.flows.length">—</span></td><td>{{x.snapshot==null?'—':amount(x.snapshot)}}</td><td :class="pnlClass(x.daily_pnl)">{{x.daily_pnl==null?'—':amount(x.daily_pnl)}}</td></tr>
-          </tbody></table></div><p v-else class="muted">本月暂无已登记收益事件或资产快照。</p>
-        </section>
-      </template>
-
-<template v-else-if="page==='收益率分析'">
-        <section class="panel"><div class="panel-heading"><h2>组合收益率</h2><select v-model="returnsPeriod" @change="changeReturnsPeriod"><option value="ytd">今年以来</option><option value="1y">近一年</option><option value="all">全部历史</option></select></div>
-          <template v-if="returnsData?.available">
-            <div class="summary-grid return-grid"><article class="summary-card"><span>Modified Dietz 收益率</span><strong>{{returnsData.modified_dietz_pct===null?'—':returnsData.modified_dietz_pct+'%'}}</strong><small>资金流加权估算，非严格日频 TWRR</small></article><article class="summary-card"><span>XIRR 资金加权年化收益率</span><strong>{{returnsData.xirr_pct===null?'—':returnsData.xirr_pct+'%'}}</strong><small>根据外部现金流日期估算年化回报</small></article><article class="summary-card"><span>区间净外部资金流</span><strong>{{amount(returnsData.external_flows)}}</strong><small>{{returnsData.flow_count}} 笔外部流水</small></article></div>
-            <div class="table-wrap"><table><tbody><tr><th>起始估值日</th><td>{{returnsData.start_day}}</td><th>结束估值日</th><td>{{returnsData.end_day}}</td></tr><tr><th>期初资产</th><td>{{amount(returnsData.beginning_value)}}</td><th>期末资产</th><td>{{amount(returnsData.ending_value)}}</td></tr></tbody></table></div>
-            <p class="footnote">{{returnsData.note}}</p>
-          </template>
-          <p v-else class="muted">{{returnsData?.reason||'正在计算收益率…'}}</p>
-        </section>
+        </details>
       </template>
 
       <template v-else-if="page==='账户管理'">
@@ -569,9 +618,8 @@ onUnmounted(()=>clearInterval(timer));
         <section class="panel"><h2>分红历史（最近 2000 笔）</h2><div class="table-wrap"><table><thead><tr><th>到账日期</th><th>资产</th><th>币种</th><th>税前金额</th><th>税费</th><th>税后到账</th><th>备注</th></tr></thead><tbody>
           <tr v-for="x in dividends" :key="x.id"><td>{{x.day}}</td><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.currency}}</td><td>{{amount(x.gross_amount)}}</td><td>{{amount(x.tax_amount)}}</td><td>{{amount(x.net_amount)}}</td><td>{{x.note}}</td></tr>
         </tbody></table></div></section>
-      </template>
-
-      <template v-else-if="page==='分红计划'">
+        <details class="panel consolidated-details">
+          <summary>分红计划</summary>
         <section class="panel"><h2>登记预期分红</h2><p class="muted">当前为手动登记，不会自动推断上市公司公告。预计税前金额按登记时持仓数量 × 每股分红计算；实际到账请到「分红记录」单独登记，避免预估金额计入现金。</p>
           <form class="form-grid" @submit.prevent="saveDividendEvent">
             <label>证券资产<select v-model="dividendEventForm.asset_id" required><option value="">请选择</option><option v-for="x in assets.filter(a=>['CN','HK','US'].includes(a.market))" :key="x.id" :value="x.id">{{x.name}} · {{x.symbol}}（{{quantityText(x.quantity)}}股）</option></select></label>
@@ -585,11 +633,7 @@ onUnmounted(()=>clearInterval(timer));
         <section class="panel"><h2>分红计划列表</h2><div class="table-wrap"><table><thead><tr><th>证券</th><th>除权日</th><th>预计派息日</th><th>每股分红</th><th>登记股数</th><th>预计税前金额</th><th>币种</th><th>状态</th><th>备注</th><th>操作</th></tr></thead><tbody>
           <tr v-for="x in dividendEvents" :key="x.id"><td>{{x.asset_name}}（{{x.symbol}}）</td><td>{{x.ex_date}}</td><td>{{x.pay_date}}</td><td>{{amount(x.per_share)}}</td><td>{{x.expected_shares}}</td><td>{{amount(x.expected_gross)}}</td><td>{{x.currency}}</td><td>{{x.status==='planned'?'待派息':x.status==='paid'?'已派息':'已取消'}}</td><td>{{x.note}}</td><td><button v-if="x.status==='planned'" class="small" @click="setDividendEventStatus(x,'paid')">标记已派息</button><button v-if="x.status==='planned'" class="small danger" @click="setDividendEventStatus(x,'cancelled')">取消</button></td></tr>
         </tbody></table></div></section>
-      </template>
-
-      <template v-else-if="page==='资产快照'">
-        <section class="panel"><h2>资产变化趋势（人民币）</h2><p class="muted">仅展示已成功生成的历史快照；不插值、不补造缺失日期。</p><svg v-if="snapshotPoints" class="trend-chart" viewBox="0 0 800 220" role="img" aria-label="资产历史变化折线图"><line x1="40" y1="180" x2="760" y2="180" stroke="#dbe3ec"/><polyline :points="snapshotPoints" fill="none" stroke="#376b91" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><p v-else class="muted">至少需要两条有效快照才能绘制趋势。</p></section>
-        <section class="panel"><div class="panel-heading"><h2>每日资产快照</h2><button @click="makeSnapshot">生成今日快照</button></div><p class="muted">北京时间每天23:50自动更新行情并记录资产与每日收益；周末同样记录。自动快照不被后续手动操作覆盖。</p><div class="table-wrap"><table><thead><tr><th>日期</th><th>总资产（人民币）</th><th>每日收益</th><th>当日净入金</th><th>记录方式</th><th>生成时间</th><th>行情状态</th><th>操作</th></tr></thead><tbody><tr v-for="x in snapshots" :key="x.day"><td>{{x.day}}</td><td>{{amount(x.total)}}</td><td>{{amount(x.daily_pnl)}}</td><td>{{amount(x.external_flow)}}</td><td>{{x.capture_mode==='scheduled'?'自动':'手动'}}</td><td>{{x.created_at}}</td><td :title="x.refresh_note">{{x.refresh_note||'—'}}</td><td><button class="small danger" @click="deleteSnapshot(x.day)">删除</button></td></tr></tbody></table></div></section>
+        </details>
       </template>
 
       <template v-else-if="page==='行情中心'">
@@ -655,6 +699,7 @@ onUnmounted(()=>clearInterval(timer));
 </template>
 
 <style scoped>
+.consolidated-details>summary{cursor:pointer;font-weight:650;padding:3px 0}.consolidated-details[open]>summary{margin-bottom:14px}.consolidated-details>.panel{margin:10px 0 0;box-shadow:none}
 .section-tabs{display:flex;align-items:center;gap:8px;overflow-x:auto;padding:4px 0 12px;margin:0 0 14px;border-bottom:1px solid rgba(120,140,160,.25);scrollbar-width:thin}
 .section-tabs button{flex:0 0 auto;white-space:nowrap;background:transparent;color:inherit;border:1px solid transparent;border-radius:7px;padding:9px 15px;font-weight:500;opacity:.78}
 .section-tabs button.active{background:#385671;color:#fff;border-color:#385671;opacity:1;font-weight:600}

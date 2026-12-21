@@ -2,6 +2,7 @@ import {decimal,value,total,money,pnl} from './finance.js';
 import {validateTrade,validateDividend,cashForTrade,cashForDividend,cashTransfer,positionEquity} from './ledger.js';
 import {probe,refresh,sourceConfigs,validateSourceConfig,testSource} from './market.js';
 import {modifiedDietz,xirr} from './returns.js';
+import {buildReturnsCalendar} from './returns-calendar.js';
 import {marketClock,quoteSession} from './market-calendar.js';
 import {calculateDeposit} from './deposit.js';
 const json=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}});
@@ -368,17 +369,12 @@ if(p==='/api/returns-calendar'&&m==='GET'){
  const month=String(u.searchParams.get('month')||day().slice(0,7));if(!/^\d{4}-\d{2}$/.test(month))throw Error('月份格式无效');
  const start=month+'-01',end=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10);
  const [snaps,divs,trades,flows]=await Promise.all([
-  rows(env.DB,'SELECT day,total,daily_pnl FROM snapshots WHERE day>=? AND day<=? ORDER BY day',start,end),
+  rows(env.DB,'SELECT day,total,daily_pnl,external_flow,capture_mode,created_at,refresh_note FROM snapshots WHERE day>=? AND day<=? ORDER BY day',start,end),
   rows(env.DB,'SELECT d.day,d.currency,d.net_amount,a.name FROM dividends d JOIN assets a ON a.id=d.asset_id WHERE d.day>=? AND d.day<=? ORDER BY d.day',start,end),
   rows(env.DB,"SELECT t.day,a.currency,t.realized_pnl,a.name FROM trades t JOIN assets a ON a.id=t.asset_id WHERE t.side='SELL' AND t.day>=? AND t.day<=? ORDER BY t.day",start,end),
   rows(env.DB,'SELECT day,amount,note FROM flows WHERE day>=? AND day<=? ORDER BY day',start,end)
  ]);
- const events=new Map();const add=(d,x)=>{const v=events.get(d)||{day:d,dividends:[],realized:[],flows:[],snapshot:null};x(v);events.set(d,v)};
- for(const x of divs)add(x.day,v=>v.dividends.push(x));
- for(const x of trades)add(x.day,v=>v.realized.push(x));
- for(const x of flows)add(x.day,v=>v.flows.push(x));
- for(const x of snaps)add(x.day,v=>{v.snapshot=x.total;v.daily_pnl=x.daily_pnl});
- return json({month,days:[...events.values()].sort((a,b)=>a.day.localeCompare(b.day))});
+ return json({month,days:buildReturnsCalendar(snaps,divs,trades,flows)});
 }
 if(p==='/api/performance'&&m==='GET'){
  const trades=await rows(env.DB,"SELECT a.currency,t.realized_pnl FROM trades t JOIN assets a ON a.id=t.asset_id WHERE t.side='SELL'");
