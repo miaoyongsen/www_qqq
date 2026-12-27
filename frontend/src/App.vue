@@ -1,4 +1,5 @@
 <script setup>
+import FamilyLedger from "./FamilyLedger.vue";
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import Decimal from 'decimal.js';
 import {chartGeometry,dayOffset} from '../../src/dashboard.js';
@@ -65,6 +66,7 @@ const menus = [
  {name:'资产管理',pages:['资产管理']},
  {name:'资金变动',pages:['资金变动']},
  {name:'收益分析',pages:['收益分析']},
+ {name:'家庭记账',pages:['家庭记账']},
  {name:'系统设置',pages:['系统设置','数据源管理','分红记录']}
 ];
 const activeMenu=computed(()=>menus.find(item=>item.pages.includes(page.value))||menus[0]);
@@ -72,6 +74,7 @@ const navIcons={
  '资产总览':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  '资产管理':'M3 7h18v13H3z M3 11h18 M8 7V4h8v3 M16 15h2',
  '资金变动':'M4 7h15m-4-4 4 4-4 4 M20 17H5m4-4-4 4 4 4',
+ '家庭记账':'M4 4h16v16H4z M7 8h10 M7 12h10 M7 16h5',
  '收益分析':'M3 3v18h18 M6 15l5-5 4 3 6-7',
  '系统设置':'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2'
 };
@@ -721,6 +724,7 @@ onUnmounted(()=>clearInterval(timer));
         <section class="panel"><h2>数据源使用说明</h2><ul class="source-notes"><li>每个市场分别配置数据源，A股、港股、美股和汇率互不混用。</li><li>采集时会保存每个成功数据源的独立报价；优先使用报价时间更新的数据；多个来源报价时间相差不超过15分钟时，按优先级选择（数字越小越优先）。所有成功来源的报价都会单独保存。</li><li>测试接口只验证样例证券，不会写入正式持仓价格。</li><li>如果某个数据源没有返回有效报价，会记录失败原因，不会把失败当作零价格。</li></ul></section>
       </template>
 
+      <FamilyLedger v-else-if="page==='家庭记账'" :api="api" :hide-amounts="hideAmounts"/>
       <template v-else-if="page==='系统设置'">
         <section class="panel"><h2>年度基准</h2><form class="form-grid" @submit.prevent="saveSettings"><label>年份<input v-model="settingForm.year" type="number" min="1900" max="9999" required @change="loadAnnualSettings"></label><label>自定义年初总资产（人民币）<input v-model="settingForm.year_start" inputmode="decimal" placeholder="留空使用1月1日快照"></label><div class="form-actions"><button>保存设置</button></div></form><p class="muted">优先使用所选年份的自定义金额；清空后保存即恢复自动基准。</p><div v-if="annualSettings" class="table-wrap"><table><thead><tr><th>1月1日快照</th><th>实际采用基准</th><th>来源</th></tr></thead><tbody><tr><td>{{amount(annualSettings.snapshot)}}</td><td>{{amount(annualSettings.effective)}}</td><td>{{({custom:'自定义',snapshot:'1月1日快照',missing:'缺少基准'})[annualSettings.source]}}</td></tr></tbody></table><table v-if="annualSettings.configured.length"><thead><tr><th>已设置年份</th><th>自定义金额</th><th>操作</th></tr></thead><tbody><tr v-for="x in annualSettings.configured" :key="x.year"><td>{{x.year}}</td><td>{{amount(x.year_start)}}</td><td><button class="small" @click="settingForm.year=x.year;loadAnnualSettings()">编辑</button></td></tr></tbody></table></div></section>
         <section class="panel"><h2>数据备份</h2><p class="muted">导出当前资产、行情、快照、流水及设置 JSON。</p><button @click="exportBackup">导出 JSON 备份</button></section>
@@ -748,3 +752,4 @@ onUnmounted(()=>clearInterval(timer));
 .fund-entry-tabs button.active{background:#385671;color:#fff;border-color:#385671}
 .subline{display:block;opacity:.7;margin-top:3px}
 </style>
+
