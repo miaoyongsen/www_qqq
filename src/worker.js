@@ -1,3 +1,5 @@
+import {familyAPI} from './family.js';
+import {wechatCallback} from './wechat.js';
 import {decimal,value,total,money,pnl} from './finance.js';
 import {validateTrade,validateDividend,cashForTrade,cashForDividend,cashTransfer,positionEquity} from './ledger.js';
 import {probe,refresh,sourceConfigs,validateSourceConfig,testSource} from './market.js';
@@ -157,10 +159,12 @@ async function loginSession(req,env){
 }
 export default {async fetch(req,env){const u=new URL(req.url),p=u.pathname,m=req.method;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);try{
 if(m!=='GET'&&m!=='HEAD'&&req.headers.get('Origin')&&req.headers.get('Origin')!==u.origin)return json({error:'拒绝跨站请求'},403);
+if(p==='/api/wechat/callback')return await wechatCallback(req,env);
 if(p==='/api/login'&&m==='POST')return await loginSession(req,env);
 if(p==='/api/logout'&&m==='POST'){const t=sessionToken(req);if(t)await env.DB.prepare('DELETE FROM login_sessions WHERE token_hash=?').bind(await digest(t)).run();return sessionResponse(req,'',0)}
 if(p==='/api/internal/daily-capture'&&m==='POST'){if(!env.DAILY_CAPTURE_TOKEN||env.DAILY_CAPTURE_TOKEN.length<32||await digest(req.headers.get('X-Daily-Capture-Token')||'')!==await digest(env.DAILY_CAPTURE_TOKEN))return json({error:'未认证'},401);const result=await dailyCapture(env);return json(result,result.ok?200:409)}
 if(!await authenticated(req,env))return json({error:'未认证'},401);
+if(p==='/api/family'||p.startsWith('/api/family/'))return await familyAPI(req,env);
 if(p==='/api/session'&&m==='GET')return json({ok:true});
 if(p==='/api/overview'&&m==='GET')return json(await overview(env));
 if(p==='/api/dashboard'&&m==='GET')return json(await dashboard(env));
@@ -424,5 +428,6 @@ if(p.startsWith('/api/flows/')&&m==='DELETE'){
 }
 if(p==='/api/settings'&&m==='GET'){const y=u.searchParams.get('year')||day().slice(0,4);const configured=await rows(env.DB,"SELECT key,value FROM settings WHERE key LIKE 'year_start:%' ORDER BY key DESC");return json({...await annualBaseline(env,y),configured:configured.map(x=>({year:x.key.slice(11),year_start:x.value}))})}
 if(p==='/api/settings'&&m==='POST'){const x=await req.json(),y=String(x.year||day().slice(0,4));await annualBaseline(env,y);const key='year_start:'+y,raw=String(x.year_start??'').trim();if(!raw)await env.DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();else {const value=decimal(raw);await env.DB.prepare("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key,value.toFixed()).run()}return json({ok:true,...await annualBaseline(env,y)})}
-if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','dashboard_quote_history','snapshots','flows','trades','dividends','cash_transfers','dividend_events','fund_changes','margin_accounts','margin_transactions','market_holidays','settings','deleted_snapshots'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
+if(p==='/api/export'&&m==='GET'){const out={};for(const t of ['assets','quotes','source_quotes','market_source_configs','market_logs','dashboard_quote_history','snapshots','flows','trades','dividends','cash_transfers','dividend_events','fund_changes','margin_accounts','margin_transactions','market_holidays','settings','deleted_snapshots','family_entries','family_budgets','family_wechat_receipts'])out[t]=await rows(env.DB,'SELECT * FROM '+t);return json(out)}
 return json({error:'不存在'},404)}catch(e){return json({error:String(e.message).slice(0,250)},400)}},async scheduled(event,env,ctx){ctx.waitUntil((async()=>{if(event.cron==='50 15 * * *'){const r=await dailyCapture(env);if(!r.ok)console.error('daily capture:',r.error)}else await update(env);await env.DB.prepare('DELETE FROM market_logs WHERE id NOT IN (SELECT id FROM market_logs ORDER BY id DESC LIMIT 2000)').run()})())}};
+
