@@ -45,3 +45,8 @@ test('SQLite 预算、记账、事务去重及撤销',async(t)=>{
  assert.match(await (await call('/report')).text(),/日期/);
  native.close();
 });
+
+test('DeepSeek 官方接口关闭思考模式并使用 JSON',async()=>{
+ const {interpret}=await import('../src/family.js');const original=globalThis.fetch;
+ try{globalThis.fetch=async(url,options)=>{assert.equal(url.hostname,'api.deepseek.com');const body=JSON.parse(options.body);assert.equal(body.model,'deepseek-flash');assert.deepEqual(body.thinking,{type:'disabled'});assert.equal(body.response_format.type,'json_object');return Response.json({choices:[{message:{content:'{"action":"help"}'}}]})};assert.deepEqual(await interpret('你好',{FAMILY_AI_URL:'https://api.deepseek.com/chat/completions',FAMILY_AI_KEY:'test',FAMILY_AI_MODEL:'deepseek-flash'}),{action:'help'})}finally{globalThis.fetch=original}
+});
